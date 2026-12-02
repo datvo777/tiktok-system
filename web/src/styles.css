@@ -1207,18 +1207,34 @@ textarea {
   text-align: center;
 }
 
-.feed-state h2 {
+/* The slide after the last video: laid out like a feed state, but in the scroll
+   flow, where it snaps like any other slide. */
+.feed-slide.feed-closing {
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 2rem;
+  text-align: center;
+}
+
+.feed-state h2,
+.feed-closing h2 {
   font-size: 1.15rem;
 }
 
-.feed-state .empty-glyph {
+.feed-state .empty-glyph,
+.feed-closing .empty-glyph {
   color: var(--brand);
 }
 
-.feed-state p {
+.feed-state p,
+.feed-closing p {
   color: var(--text-faint);
   font-size: 0.9rem;
   max-width: 32ch;
+}
+
+.feed-closing p {
+  margin-inline: auto;
 }
 
 /* Shimmering placeholder in the shape of the player, so first paint has the

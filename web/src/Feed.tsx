@@ -51,7 +51,7 @@ import {
 import { Avatar, formatCount, formatHandle, relativeTime, splitMentions } from './ui';
 import { creatorPath, navigate, shareUrl } from './router';
 import { useRequireAccount, useViewer } from './viewer';
-import { dedupeByVideoId } from './feedState';
+import { dedupeByVideoId, deriveFeedState, shouldPrefetch, slideCount } from './feedState';
 import { attachHls, detachHls } from './Upload';
 
 /** Where the viewer's sound preference survives a reload. */
@@ -161,6 +161,15 @@ export function Feed() {
   }, [scope]);
 
   const items: FeedItem[] = dedupeByVideoId(feed.data?.pages.flatMap((p) => p.items) ?? []);
+  const { isPending, isError, isFetchNextPageError, hasNextPage, isFetchingNextPage, fetchNextPage } = feed;
+  const state = deriveFeedState({
+    isPending,
+    isError,
+    isFetchNextPageError,
+    hasNextPage,
+    itemsLength: items.length,
+  });
+  const slides = slideCount(items.length, state);
 
   // One video fills the viewport and scroll-snaps to the next, so "which
   // slide is active" is just which one is currently aligned to the top of
@@ -181,17 +190,22 @@ export function Feed() {
     return () => el.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Fetch the next page a couple of slides before the viewer actually runs out.
-  // Destructured so the dependency list names the three values this actually
+  // Destructured above so the dependency list names the values this actually
   // uses rather than the whole query object, whose identity changes on every
   // fetch and would re-run this on each one.
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = feed;
   useEffect(() => {
-    if (items.length === 0) return;
-    if (activeIndex >= items.length - 2 && hasNextPage && !isFetchingNextPage) {
+    if (
+      shouldPrefetch({
+        activeIndex,
+        itemsLength: items.length,
+        hasNextPage,
+        isFetchingNextPage,
+        isFetchNextPageError,
+      })
+    ) {
       void fetchNextPage();
     }
-  }, [activeIndex, items.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [activeIndex, items.length, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   const goTo = useCallback((index: number) => {
     const el = containerRef.current;
@@ -216,7 +230,7 @@ export function Feed() {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        goTo(Math.min(activeIndex + 1, items.length - 1));
+        goTo(Math.max(0, Math.min(activeIndex + 1, slides - 1)));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         goTo(Math.max(activeIndex - 1, 0));
@@ -226,7 +240,7 @@ export function Feed() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeIndex, items.length, goTo, toggleMuted]);
+  }, [activeIndex, slides, goTo, toggleMuted]);
 
   // Always the same element, ref attached unconditionally: the scroll-listener
   // effect above only ever runs once (empty deps), so if this div were instead
@@ -255,13 +269,24 @@ export function Feed() {
       </div>
 
       <div className="feed-viewport" ref={containerRef}>
-        {feed.isPending && (
+        {state === 'loading' && (
           <div className="feed-state">
             <div className="skeleton-player" />
           </div>
         )}
 
-        {!feed.isPending && items.length === 0 && (
+        {state === 'error' && (
+          <div className="feed-state" role="alert">
+            <SparkleIcon size={34} className="empty-glyph" />
+            <h2>Couldn&apos;t load the feed</h2>
+            <p>Check your connection and try again.</p>
+            <button className="btn-primary" disabled={feed.isFetching} onClick={() => void feed.refetch()}>
+              {feed.isFetching ? 'Retrying…' : 'Retry'}
+            </button>
+          </div>
+        )}
+
+        {state === 'empty' && (
           <div className="feed-state">
             <SparkleIcon size={34} className="empty-glyph" />
             {scope === 'FOLLOWING' ? (
@@ -300,16 +325,28 @@ export function Feed() {
             <FeedSlidePlaceholder key={item.videoId} item={item} />
           ),
         )}
+
+        {state === 'loadMoreError' && (
+          <FeedClosingSlide
+            testId="feed-load-error"
+            title="Couldn't load more"
+            detail="Check your connection and try again."
+          >
+            <button className="btn-primary" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+              {isFetchingNextPage ? 'Retrying…' : 'Retry'}
+            </button>
+          </FeedClosingSlide>
+        )}
       </div>
 
-      {items.length > 1 && (
+      {slides > 1 && (
         <div className="feed-pager">
           <button onClick={() => goTo(activeIndex - 1)} disabled={activeIndex === 0} aria-label="Previous video">
             <ChevronUpIcon size={20} />
           </button>
           <button
             onClick={() => goTo(activeIndex + 1)}
-            disabled={activeIndex >= items.length - 1}
+            disabled={activeIndex >= slides - 1}
             aria-label="Next video"
           >
             <ChevronDownIcon size={20} />
@@ -371,6 +408,33 @@ function FeedSlidePlaceholder({ item }: { item: FeedItem }) {
         <div className="slide-scrim-top" />
         <div className="slide-scrim" />
       </div>
+    </div>
+  );
+}
+
+/**
+ * The slide after the last video. A real slide, the same height as the others,
+ * so scroll position stays index * clientHeight.
+ */
+function FeedClosingSlide({
+  testId,
+  title,
+  detail,
+  children,
+}: {
+  testId: string;
+  title: string;
+  detail: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="feed-slide feed-closing" data-testid={testId}>
+      <SparkleIcon size={34} className="empty-glyph" />
+      <div role="status">
+        <h2>{title}</h2>
+        <p>{detail}</p>
+      </div>
+      {children}
     </div>
   );
 }
