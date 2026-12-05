@@ -1,22 +1,29 @@
 package com.shortvideo.video.web;
 
+import java.util.UUID;
 import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.account.api.AccountView;
-import com.shortvideo.eligibility.api.AccountEligibilityView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
-import com.shortvideo.eligibility.api.VideoEligibilityView;
+import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
+import com.shortvideo.shared.revocation.RevocationChecks;
 import com.shortvideo.shared.revocation.RevocationSubjects;
 import com.shortvideo.shared.security.AuthenticatedAccount;
+import com.shortvideo.shared.security.ClientIpResolver;
+import com.shortvideo.shared.security.DeviceIdentity;
 import com.shortvideo.shared.security.PlaybackCookies;
 import com.shortvideo.shared.security.PlaybackMode;
 import com.shortvideo.shared.security.PlaybackTokenService;
 import com.shortvideo.video.api.VideoPlaybackView;
+import com.shortvideo.video.domain.PublicPlaybackRateLimiter;
 import com.shortvideo.video.domain.VideoExceptions;
 import com.shortvideo.video.domain.VideoService;
 import io.swagger.v3.oas.annotations.Operation;
+import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -37,6 +44,11 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Playback session")
 public class PlaybackSessionController {
 
+    private static final Logger log = LoggerFactory.getLogger(PlaybackSessionController.class);
+
+    /** The one answer to every refused public session: anyone may ask, so it must not say why. */
+    private static final String PUBLIC_REFUSAL = "This video is not available for playback";
+
     private final VideoService videoService;
     private final AccountDirectory accountDirectory;
     private final EligibilityDirectory eligibilityDirectory;
@@ -44,6 +56,9 @@ public class PlaybackSessionController {
     private final DurableRevocationReader revocationReader;
     private final PlaybackTokenService tokenService;
     private final PlaybackCookies playbackCookies;
+    private final DeviceIdentity deviceIdentity;
+    private final PublicPlaybackRateLimiter publicRateLimiter;
+    private final ClientIpResolver clientIpResolver;
 
     public PlaybackSessionController(
             VideoService videoService,
@@ -52,7 +67,10 @@ public class PlaybackSessionController {
             RevocationCache revocationCache,
             DurableRevocationReader revocationReader,
             PlaybackTokenService tokenService,
-            PlaybackCookies playbackCookies) {
+            PlaybackCookies playbackCookies,
+            DeviceIdentity deviceIdentity,
+            PublicPlaybackRateLimiter publicRateLimiter,
+            ClientIpResolver clientIpResolver) {
         this.videoService = videoService;
         this.accountDirectory = accountDirectory;
         this.eligibilityDirectory = eligibilityDirectory;
@@ -60,15 +78,18 @@ public class PlaybackSessionController {
         this.revocationReader = revocationReader;
         this.tokenService = tokenService;
         this.playbackCookies = playbackCookies;
+        this.deviceIdentity = deviceIdentity;
+        this.publicRateLimiter = publicRateLimiter;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @PostMapping("/{videoId}/preview-playback-session")
     @Operation(summary = "Owner-only preview session; does not require moderation or publication")
     public ResponseEntity<VideoDtos.PlaybackSessionResponse> preview(
-            @PathVariable String videoId, @AuthenticationPrincipal AuthenticatedAccount caller) {
+            @PathVariable UUID videoId, @AuthenticationPrincipal AuthenticatedAccount caller) {
 
         VideoPlaybackView video = videoService
-                .findForPlayback(videoId)
+                .findForPlayback(videoId.toString())
                 .orElseThrow(() -> new VideoExceptions.VideoNotFound("No such video"));
 
         if (!video.ownerAccountId().equals(caller.accountId())) {
@@ -86,55 +107,81 @@ public class PlaybackSessionController {
             throw new VideoExceptions.VideoNotReady("Owner account is not active");
         }
 
-        requireNotRevoked(RevocationSubjects.VIDEO, video.videoId());
-        requireNotRevoked(RevocationSubjects.ACCOUNT, video.ownerAccountId());
+        if (isRevoked(RevocationSubjects.VIDEO, video.videoId())
+                || isRevoked(RevocationSubjects.ACCOUNT, video.ownerAccountId())) {
+            throw new VideoExceptions.VideoNotReady("Playback is currently restricted");
+        }
 
         int processingVersion = video.currentProcessingVersion();
-        var issued = tokenService.issue(caller.accountId(), videoId, processingVersion, PlaybackMode.OWNER_PREVIEW);
-        var cookie = playbackCookies.cookie(issued.token(), issued.expiresAt(), videoId, processingVersion);
+        var issued = tokenService.issue(caller.accountId(), videoId.toString(), processingVersion, PlaybackMode.OWNER_PREVIEW);
+        var cookie = playbackCookies.cookie(issued.token(), issued.expiresAt(), videoId.toString(), processingVersion);
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookie.toString())
                 .body(new VideoDtos.PlaybackSessionResponse(
-                        videoId, processingVersion, PlaybackMode.OWNER_PREVIEW, issued.expiresAt()));
+                        videoId.toString(), processingVersion, PlaybackMode.OWNER_PREVIEW, issued.expiresAt()));
     }
 
     @PostMapping("/{videoId}/public-playback-session")
     @Operation(summary = "Public session; requires the full eligibility invariant (brief section 8)")
     public ResponseEntity<VideoDtos.PlaybackSessionResponse> publicSession(
-            @PathVariable String videoId, @AuthenticationPrincipal AuthenticatedAccount caller) {
+            @PathVariable UUID videoId,
+            @AuthenticationPrincipal AuthenticatedAccount caller,
+            HttpServletRequest request) {
 
-        // A missing projection row is unknown state and denies (Rule 9) — no
-        // distinction is made between "not found" and "not yet eligible".
-        VideoEligibilityView videoEligibility = eligibilityDirectory
-                .findVideoEligibility(videoId)
-                .filter(VideoEligibilityView::isVideoEligible)
-                .orElseThrow(() -> new VideoExceptions.VideoNotReady("Video is not publicly eligible"));
+        // Before any state is read, so a throttled caller costs the database nothing.
+        publicRateLimiter.checkAllowed(clientIpResolver.resolve(request));
 
-        AccountEligibilityView accountEligibility = eligibilityDirectory
-                .findAccountEligibility(videoEligibility.creatorId())
-                .filter(AccountEligibilityView::isAccountEligible)
-                .orElseThrow(() -> new VideoExceptions.VideoNotReady("Creator account is not eligible"));
+        // Not found, not eligible and revoked all get the same refusal.
+        PublicEligibility eligibility = PublicEligibility.evaluate(eligibilityDirectory, videoId.toString());
+        if (eligibility instanceof PublicEligibility.Refused refused) {
+            throw refusePublic(videoId, refused.reason());
+        }
+        PublicEligibility.Allowed allowed = (PublicEligibility.Allowed) eligibility;
 
-        requireNotRevoked(RevocationSubjects.VIDEO, videoId);
-        requireNotRevoked(RevocationSubjects.ACCOUNT, accountEligibility.accountId());
+        if (isRevoked(RevocationSubjects.VIDEO, videoId.toString())) {
+            throw refusePublic(videoId, "Video is revoked");
+        }
+        if (isRevoked(RevocationSubjects.ACCOUNT, allowed.creatorAccountId())) {
+            throw refusePublic(videoId, "Creator account is revoked");
+        }
 
-        int processingVersion = videoEligibility.processingVersion();
-        String viewerId = caller == null ? "anonymous" : caller.accountId();
-        var issued = tokenService.issue(viewerId, videoId, processingVersion, PlaybackMode.PUBLIC);
-        var cookie = playbackCookies.cookie(issued.token(), issued.expiresAt(), videoId, processingVersion);
+        int processingVersion = allowed.video().processingVersion();
 
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, cookie.toString())
-                .body(new VideoDtos.PlaybackSessionResponse(
-                        videoId, processingVersion, PlaybackMode.PUBLIC, issued.expiresAt()));
+        // A signed-out viewer is bound to their browser rather than to an
+        // account. The viewer id was previously the literal string "anonymous",
+        // which every signed-out viewer would have shared -- so one leaked
+        // playback cookie would have worked for all of them. A per-device id
+        // keeps the gateway's "the cookie is not enough on its own" property.
+        String deviceId = null;
+        String viewerId;
+        if (caller != null) {
+            viewerId = caller.accountId();
+        } else {
+            deviceId = deviceIdentity.fromRequest(request).orElseGet(deviceIdentity::newDeviceId);
+            viewerId = DeviceIdentity.viewerId(deviceId);
+        }
+
+        var issued = tokenService.issue(viewerId, videoId.toString(), processingVersion, PlaybackMode.PUBLIC);
+        var cookie = playbackCookies.cookie(issued.token(), issued.expiresAt(), videoId.toString(), processingVersion);
+
+        ResponseEntity.BodyBuilder response =
+                ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, cookie.toString());
+        if (deviceId != null) {
+            // Re-sent every time: harmless when the browser already has it, and it
+            // is what establishes the device on a first visit.
+            response.header(HttpHeaders.SET_COOKIE, deviceIdentity.cookie(deviceId).toString());
+        }
+        return response.body(new VideoDtos.PlaybackSessionResponse(
+                videoId.toString(), processingVersion, PlaybackMode.PUBLIC, issued.expiresAt()));
     }
 
-    private void requireNotRevoked(String subjectType, String subjectId) {
-        boolean denied = revocationCache.isDenied(subjectType, subjectId)
-                || revocationReader.isActive(subjectType, subjectId);
-        if (denied) {
-            throw new VideoExceptions.VideoNotReady("Playback is currently restricted");
-        }
+    private boolean isRevoked(String subjectType, String subjectId) {
+        return RevocationChecks.isBlocked(revocationCache, revocationReader, subjectType, subjectId);
+    }
+
+    private VideoExceptions.VideoNotReady refusePublic(UUID videoId, String reason) {
+        log.info("Refused a public playback session for video {}: {}", videoId, reason);
+        return new VideoExceptions.VideoNotReady(PUBLIC_REFUSAL);
     }
 }
