@@ -1237,6 +1237,11 @@ textarea {
   margin-inline: auto;
 }
 
+/* Focused only by script, after Refresh; a ring round the whole feed says nothing. */
+.feed-viewport:focus {
+  outline: none;
+}
+
 /* Shimmering placeholder in the shape of the player, so first paint has the
    final layout instead of a jump from centred text to a video column. */
 .skeleton-player {

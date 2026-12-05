@@ -26,12 +26,12 @@ describe('deriveFeedState', () => {
     expect(deriveFeedState({ ...loaded, itemsLength: 0 })).toBe('loading');
   });
 
-  it('is ready once videos are on screen', () => {
+  it('is ready while more pages follow and ends when none do', () => {
     expect(deriveFeedState(loaded)).toBe('ready');
-    expect(deriveFeedState({ ...loaded, hasNextPage: false })).toBe('ready');
+    expect(deriveFeedState({ ...loaded, hasNextPage: false })).toBe('end');
   });
 
-  it('reports a failed next page rather than ready', () => {
+  it('reports a failed next page rather than ready or end', () => {
     const failed = { ...loaded, isError: true, isFetchNextPageError: true };
     expect(deriveFeedState(failed)).toBe('loadMoreError');
     expect(deriveFeedState({ ...failed, hasNextPage: false })).toBe('loadMoreError');
@@ -40,13 +40,14 @@ describe('deriveFeedState', () => {
   // A background refetch that fails leaves the videos already on screen usable.
   it('does not replace a loaded list with an error when a refetch fails', () => {
     expect(deriveFeedState({ ...loaded, isError: true })).toBe('ready');
-    expect(deriveFeedState({ ...loaded, isError: true, hasNextPage: false })).toBe('ready');
+    expect(deriveFeedState({ ...loaded, isError: true, hasNextPage: false })).toBe('end');
   });
 });
 
 describe('slideCount', () => {
-  it('adds a closing slide only after a failed page', () => {
+  it('adds a closing slide only at the end of the list or after a failed page', () => {
     expect(slideCount(20, 'ready')).toBe(20);
+    expect(slideCount(20, 'end')).toBe(21);
     expect(slideCount(20, 'loadMoreError')).toBe(21);
     expect(slideCount(0, 'empty')).toBe(0);
     expect(slideCount(0, 'error')).toBe(0);

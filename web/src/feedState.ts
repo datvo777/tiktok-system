@@ -2,7 +2,7 @@
  * What the feed list shows, worked out from the query's flags. Kept free of React
  * so the order these are checked in can be tested without a DOM.
  */
-export type FeedState = 'loading' | 'error' | 'empty' | 'ready' | 'loadMoreError';
+export type FeedState = 'loading' | 'error' | 'empty' | 'ready' | 'end' | 'loadMoreError';
 
 export function deriveFeedState(query: {
   isPending: boolean;
@@ -22,12 +22,12 @@ export function deriveFeedState(query: {
   // Stays set while a retry is in flight, so the slide the viewer is on does not
   // vanish from under them and come back if the retry fails too.
   if (query.isFetchNextPageError) return 'loadMoreError';
-  return 'ready';
+  return query.hasNextPage ? 'ready' : 'end';
 }
 
-/** Videos, plus the slide after the last one that says the next page failed. */
+/** Videos, plus the slide after the last one that says why the list stops there. */
 export function slideCount(itemsLength: number, state: FeedState): number {
-  return itemsLength + (state === 'loadMoreError' ? 1 : 0);
+  return itemsLength + (state === 'end' || state === 'loadMoreError' ? 1 : 0);
 }
 
 /**

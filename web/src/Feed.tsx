@@ -141,6 +141,7 @@ export function Feed() {
   // a creator in the ranking -- but there was nowhere to see the result of
   // having followed anyone.
   const [scope, setScope] = useState<FeedScope>('FOR_YOU');
+  const queryClient = useQueryClient();
 
   const feed = useInfiniteQuery({
     queryKey: ['feed', scope],
@@ -148,7 +149,7 @@ export function Feed() {
     initialPageParam: 0,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
     // Either would refetch every page already scrolled through, and swap the list
-    // under the viewer for no action of theirs.
+    // under the viewer for no action of theirs. Refresh is theirs to ask for.
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -242,6 +243,18 @@ export function Feed() {
     return () => window.removeEventListener('keydown', onKey);
   }, [activeIndex, slides, goTo, toggleMuted]);
 
+  // Reset rather than `refetch()`, which on an infinite query reloads every page
+  // already fetched, one after another. This goes back to page 0 alone.
+  const refresh = () => {
+    void queryClient.resetQueries({ queryKey: ['feed', scope], exact: true });
+    setActiveIndex(0);
+    if (containerRef.current) {
+      containerRef.current.scrollTop = 0;
+      // The button that had focus is about to unmount.
+      containerRef.current.focus({ preventScroll: true });
+    }
+  };
+
   // Always the same element, ref attached unconditionally: the scroll-listener
   // effect above only ever runs once (empty deps), so if this div were instead
   // swapped out for a different one while loading -- as an early return would
@@ -268,7 +281,7 @@ export function Feed() {
         </button>
       </div>
 
-      <div className="feed-viewport" ref={containerRef}>
+      <div className="feed-viewport" ref={containerRef} tabIndex={-1}>
         {state === 'loading' && (
           <div className="feed-state">
             <div className="skeleton-player" />
@@ -326,8 +339,31 @@ export function Feed() {
           ),
         )}
 
+        {/* Distinct keys, so each is a new element: scroll-snap follows the
+            element it is aligned to, and a reused one would carry a viewer past
+            the videos a successful retry just added in front of it. */}
+        {state === 'end' && (
+          <FeedClosingSlide
+            key="closing-end"
+            testId="feed-end"
+            title="You're all caught up"
+            detail="New videos appear as creators publish."
+          >
+            <button className="btn-primary" onClick={refresh}>
+              Refresh
+            </button>
+            <button
+              className="btn-ghost"
+              onClick={() => setScope(scope === 'FOR_YOU' ? 'FOLLOWING' : 'FOR_YOU')}
+            >
+              {scope === 'FOR_YOU' ? 'Go to Following' : 'Browse For You'}
+            </button>
+          </FeedClosingSlide>
+        )}
+
         {state === 'loadMoreError' && (
           <FeedClosingSlide
+            key="closing-error"
             testId="feed-load-error"
             title="Couldn't load more"
             detail="Check your connection and try again."
