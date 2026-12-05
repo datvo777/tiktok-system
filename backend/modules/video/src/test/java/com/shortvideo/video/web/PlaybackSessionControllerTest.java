@@ -19,10 +19,12 @@ import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
 import com.shortvideo.shared.revocation.RevocationSubjects;
 import com.shortvideo.shared.security.AuthenticatedAccount;
+import com.shortvideo.shared.security.ClientIpResolver;
 import com.shortvideo.shared.security.DeviceIdentity;
 import com.shortvideo.shared.security.PlaybackCookies;
 import com.shortvideo.shared.security.PlaybackMode;
 import com.shortvideo.shared.security.PlaybackTokenService;
+import com.shortvideo.video.domain.PublicPlaybackRateLimiter;
 import com.shortvideo.video.domain.VideoExceptions;
 import com.shortvideo.video.domain.VideoService;
 import java.time.Instant;
@@ -45,9 +47,10 @@ class PlaybackSessionControllerTest {
     private final PlaybackTokenService tokenService = mock(PlaybackTokenService.class);
     private final PlaybackCookies cookies = mock(PlaybackCookies.class);
     private final DeviceIdentity deviceIdentity = mock(DeviceIdentity.class);
+    private final PublicPlaybackRateLimiter rateLimiter = mock(PublicPlaybackRateLimiter.class);
     private final PlaybackSessionController controller = new PlaybackSessionController(
             mock(VideoService.class), mock(AccountDirectory.class), eligibility, cache, reader, tokenService,
-            cookies, deviceIdentity);
+            cookies, deviceIdentity, rateLimiter, new ClientIpResolver(false, 1));
 
     private final UUID videoId = UUID.randomUUID();
     private final String creator = UUID.randomUUID().toString();
@@ -138,6 +141,19 @@ class PlaybackSessionControllerTest {
         when(reader.isActive(RevocationSubjects.VIDEO, videoId.toString())).thenReturn(false);
         when(cache.isDenied(RevocationSubjects.ACCOUNT, creator)).thenReturn(true);
         assertRefused();
+    }
+
+    @Test
+    void aThrottledAddressIsStoppedBeforeAnyStateIsRead() {
+        request.setRemoteAddr("203.0.113.7");
+        org.mockito.Mockito.doThrow(new VideoExceptions.PlaybackSessionRateLimited(java.time.Duration.ofMinutes(1)))
+                .when(rateLimiter)
+                .checkAllowed("203.0.113.7");
+
+        assertThatThrownBy(() -> controller.publicSession(videoId, null, request))
+                .isInstanceOf(VideoExceptions.PlaybackSessionRateLimited.class);
+
+        verifyNoInteractions(eligibility, cache, reader, tokenService);
     }
 
     private void assertRefused() {

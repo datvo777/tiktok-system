@@ -10,11 +10,13 @@ import com.shortvideo.shared.revocation.RevocationCache;
 import com.shortvideo.shared.revocation.RevocationChecks;
 import com.shortvideo.shared.revocation.RevocationSubjects;
 import com.shortvideo.shared.security.AuthenticatedAccount;
+import com.shortvideo.shared.security.ClientIpResolver;
 import com.shortvideo.shared.security.DeviceIdentity;
 import com.shortvideo.shared.security.PlaybackCookies;
 import com.shortvideo.shared.security.PlaybackMode;
 import com.shortvideo.shared.security.PlaybackTokenService;
 import com.shortvideo.video.api.VideoPlaybackView;
+import com.shortvideo.video.domain.PublicPlaybackRateLimiter;
 import com.shortvideo.video.domain.VideoExceptions;
 import com.shortvideo.video.domain.VideoService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -55,6 +57,8 @@ public class PlaybackSessionController {
     private final PlaybackTokenService tokenService;
     private final PlaybackCookies playbackCookies;
     private final DeviceIdentity deviceIdentity;
+    private final PublicPlaybackRateLimiter publicRateLimiter;
+    private final ClientIpResolver clientIpResolver;
 
     public PlaybackSessionController(
             VideoService videoService,
@@ -64,7 +68,9 @@ public class PlaybackSessionController {
             DurableRevocationReader revocationReader,
             PlaybackTokenService tokenService,
             PlaybackCookies playbackCookies,
-            DeviceIdentity deviceIdentity) {
+            DeviceIdentity deviceIdentity,
+            PublicPlaybackRateLimiter publicRateLimiter,
+            ClientIpResolver clientIpResolver) {
         this.videoService = videoService;
         this.accountDirectory = accountDirectory;
         this.eligibilityDirectory = eligibilityDirectory;
@@ -73,6 +79,8 @@ public class PlaybackSessionController {
         this.tokenService = tokenService;
         this.playbackCookies = playbackCookies;
         this.deviceIdentity = deviceIdentity;
+        this.publicRateLimiter = publicRateLimiter;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @PostMapping("/{videoId}/preview-playback-session")
@@ -120,6 +128,9 @@ public class PlaybackSessionController {
             @PathVariable UUID videoId,
             @AuthenticationPrincipal AuthenticatedAccount caller,
             HttpServletRequest request) {
+
+        // Before any state is read, so a throttled caller costs the database nothing.
+        publicRateLimiter.checkAllowed(clientIpResolver.resolve(request));
 
         // Not found, not eligible and revoked all get the same refusal.
         PublicEligibility eligibility = PublicEligibility.evaluate(eligibilityDirectory, videoId.toString());

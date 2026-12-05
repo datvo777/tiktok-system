@@ -297,6 +297,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                         "The media gateway is at capacity; retry shortly"));
     }
 
+    @ExceptionHandler(VideoExceptions.PlaybackSessionRateLimited.class)
+    public ResponseEntity<ProblemDetail> playbackSessionRateLimited(VideoExceptions.PlaybackSessionRateLimited e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(e.retryAfter().toSeconds()))
+                .body(problem(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "Too many requests",
+                        "Too many videos were requested from this network. Try again shortly."));
+    }
+
     @ExceptionHandler({VideoExceptions.VideoNotFound.class, UploadExceptions.UploadNotFound.class})
     public ProblemDetail notFoundGeneric(RuntimeException e) {
         return problem(HttpStatus.NOT_FOUND, "Not found", e.getMessage());

@@ -22,5 +22,18 @@ public final class VideoExceptions {
         public AssetStoreUnavailable(String message, Throwable cause) { super(message, cause); }
     }
 
+    public static class PlaybackSessionRateLimited extends RuntimeException {
+        private final java.time.Duration retryAfter;
+
+        public PlaybackSessionRateLimited(java.time.Duration retryAfter) {
+            super("Too many playback sessions requested");
+            this.retryAfter = retryAfter;
+        }
+
+        public java.time.Duration retryAfter() {
+            return retryAfter;
+        }
+    }
+
     private VideoExceptions() {}
 }
