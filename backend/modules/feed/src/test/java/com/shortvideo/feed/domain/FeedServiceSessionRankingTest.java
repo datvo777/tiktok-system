@@ -25,6 +25,8 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A signed-in viewer's own watching reorders their ranking (watched videos drop
@@ -205,6 +207,72 @@ class FeedServiceSessionRankingTest {
 
         assertThat(rankingsTimed("signed_in")).isEqualTo(1);
         assertThat(rankingsTimed("anonymous")).isEqualTo(1);
+    }
+
+    /** The sizes around a page boundary, and the whole candidate pool. */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 19, 20, 21, 200})
+    void hasMoreIsTrueOnEveryPageButTheLastAndAPagePastTheEndIsEmpty(int size) {
+        catalogue(size);
+        int pages = Math.max(1, (size + 19) / 20);
+        List<String> served = new ArrayList<>();
+
+        for (int page = 0; page < pages; page++) {
+            FeedService.FeedPage result = service.feed(VIEWER, page);
+            served.addAll(ids(result));
+            assertThat(result.hasMore()).as("page %d of %d videos", page, size).isEqualTo(page < pages - 1);
+        }
+
+        assertThat(served).hasSize(size).doesNotHaveDuplicates();
+        FeedService.FeedPage past = service.feed(VIEWER, pages);
+        assertThat(past.items()).isEmpty();
+        assertThat(past.hasMore()).isFalse();
+        // The largest page the controller accepts.
+        assertThat(service.feed(VIEWER, 1000).items()).isEmpty();
+    }
+
+    @Test
+    void servingTheLastPageIsCountedOnceAndAPagePastTheEndIsNot() {
+        catalogue(45);
+
+        for (int page = 0; page <= 3; page++) {
+            service.feed(VIEWER, page);
+        }
+
+        assertThat(exhausted("later")).isEqualTo(1);
+        assertThat(meters.find("feed.pages.exhausted").tag("page", "first").counter()).isNull();
+        var depth = meters.get("feed.page.depth")
+                .tags("scope", "for_you", "viewer", "signed_in")
+                .summary();
+        assertThat(depth.count()).isEqualTo(4);
+        assertThat(depth.totalAmount()).isEqualTo(1 + 2 + 3 + 4);
+        assertThat(depth.takeSnapshot().histogramCounts()[0].count()).as("feeds opened").isEqualTo(1);
+    }
+
+    @Test
+    void aRankingThatFitsOnOnePageIsCountedApartAndAnEmptyOneNotAtAll() {
+        catalogue(3);
+        service.feed(VIEWER, 0);
+        assertThat(exhausted("first")).isEqualTo(1);
+
+        catalogue(0);
+        service.feed(VIEWER, 0);
+        assertThat(exhausted("first")).isEqualTo(1);
+    }
+
+    private double exhausted(String page) {
+        return meters.get("feed.pages.exhausted")
+                .tags("scope", "for_you", "viewer", "signed_in", "page", page)
+                .counter()
+                .count();
+    }
+
+    private void catalogue(int size) {
+        Instant now = Instant.now();
+        candidates.clear();
+        for (int i = 0; i < size; i++) {
+            candidates.add(video(String.format("v%03d", i), now.minusSeconds(60L * i)));
+        }
     }
 
     private long rankingsTimed(String viewer) {

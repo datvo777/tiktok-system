@@ -7,6 +7,8 @@ import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationSubjects;
 import com.shortvideo.social.api.EngagementCounts;
 import com.shortvideo.social.api.SocialDirectory;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.util.ArrayList;
@@ -139,9 +141,50 @@ public class FeedService {
             // this only spares the viewer a video that will not play.
             items = withoutRevoked(items);
         }
+        recordPageServed(viewerId, scope, page, from < ranking.size() && to == ranking.size());
         // hasMore lets the client stop paging instead of walking into empty pages
         // forever, which is what it had to do when only the items were returned.
         return new FeedPage(items, to < ranking.size());
+    }
+
+    /**
+     * How far down the feed requests go, and how often the end of a ranking is served.
+     * Pages are numbered from 1 here, because a bucket boundary cannot be zero: the
+     * first bucket counts feeds opened, and the others read against it.
+     *
+     * <p>"Served" is not "reached": the client asks for a page before the viewer gets
+     * to it, so the last-page count is an upper bound on viewers who saw the end. A
+     * ranking that fits on page 0 is counted apart, under {@code page=first}: leaving it
+     * out would report that a short Following list never runs out. A page past the end,
+     * or an empty ranking, is not counted.
+     */
+    private void recordPageServed(String viewerId, Scope scope, int page, boolean lastPage) {
+        String scopeTag = scopeTag(scope);
+        String viewerTag = viewerTag(viewerId);
+        DistributionSummary.builder("feed.page.depth")
+                .description("Number, from 1, of each feed page served")
+                .serviceLevelObjectives(1, 2, 3, 5, 10)
+                .tag("scope", scopeTag)
+                .tag("viewer", viewerTag)
+                .register(meters)
+                .record(page + 1.0);
+        if (lastPage) {
+            Counter.builder("feed.pages.exhausted")
+                    .description("Times the last page of a ranking was served")
+                    .tag("scope", scopeTag)
+                    .tag("viewer", viewerTag)
+                    .tag("page", page == 0 ? "first" : "later")
+                    .register(meters)
+                    .increment();
+        }
+    }
+
+    private static String scopeTag(Scope scope) {
+        return scope.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static String viewerTag(String viewerId) {
+        return viewerId == null ? "anonymous" : "signed_in";
     }
 
     private Ranked rankAndCache(String viewerId, String identity, Scope scope, String cacheKey) {
@@ -162,8 +205,8 @@ public class FeedService {
     private Timer rankingTimer(String viewerId, Scope scope) {
         return Timer.builder("feed.ranking.build")
                 .description("Time to compute one feed ranking")
-                .tag("scope", scope.name().toLowerCase(Locale.ROOT))
-                .tag("viewer", viewerId == null ? "anonymous" : "signed_in")
+                .tag("scope", scopeTag(scope))
+                .tag("viewer", viewerTag(viewerId))
                 .register(meters);
     }
 
