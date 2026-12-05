@@ -3,11 +3,11 @@ package com.shortvideo.video.web;
 import java.util.UUID;
 import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.account.api.AccountView;
-import com.shortvideo.eligibility.api.AccountEligibilityView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
-import com.shortvideo.eligibility.api.VideoEligibilityView;
+import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
+import com.shortvideo.shared.revocation.RevocationChecks;
 import com.shortvideo.shared.revocation.RevocationSubjects;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import com.shortvideo.shared.security.DeviceIdentity;
@@ -92,8 +92,10 @@ public class PlaybackSessionController {
             throw new VideoExceptions.VideoNotReady("Owner account is not active");
         }
 
-        requireNotRevoked(RevocationSubjects.VIDEO, video.videoId());
-        requireNotRevoked(RevocationSubjects.ACCOUNT, video.ownerAccountId());
+        if (isRevoked(RevocationSubjects.VIDEO, video.videoId())
+                || isRevoked(RevocationSubjects.ACCOUNT, video.ownerAccountId())) {
+            throw new VideoExceptions.VideoNotReady("Playback is currently restricted");
+        }
 
         int processingVersion = video.currentProcessingVersion();
         var issued = tokenService.issue(caller.accountId(), videoId.toString(), processingVersion, PlaybackMode.OWNER_PREVIEW);
@@ -114,20 +116,18 @@ public class PlaybackSessionController {
 
         // A missing projection row is unknown state and denies (Rule 9) — no
         // distinction is made between "not found" and "not yet eligible".
-        VideoEligibilityView videoEligibility = eligibilityDirectory
-                .findVideoEligibility(videoId.toString())
-                .filter(VideoEligibilityView::isVideoEligible)
-                .orElseThrow(() -> new VideoExceptions.VideoNotReady("Video is not publicly eligible"));
+        PublicEligibility eligibility = PublicEligibility.evaluate(eligibilityDirectory, videoId.toString());
+        if (eligibility instanceof PublicEligibility.Refused refused) {
+            throw new VideoExceptions.VideoNotReady(refused.reason());
+        }
+        PublicEligibility.Allowed allowed = (PublicEligibility.Allowed) eligibility;
 
-        AccountEligibilityView accountEligibility = eligibilityDirectory
-                .findAccountEligibility(videoEligibility.creatorId())
-                .filter(AccountEligibilityView::isAccountEligible)
-                .orElseThrow(() -> new VideoExceptions.VideoNotReady("Creator account is not eligible"));
+        if (isRevoked(RevocationSubjects.VIDEO, videoId.toString())
+                || isRevoked(RevocationSubjects.ACCOUNT, allowed.creatorAccountId())) {
+            throw new VideoExceptions.VideoNotReady("Playback is currently restricted");
+        }
 
-        requireNotRevoked(RevocationSubjects.VIDEO, videoId.toString());
-        requireNotRevoked(RevocationSubjects.ACCOUNT, accountEligibility.accountId());
-
-        int processingVersion = videoEligibility.processingVersion();
+        int processingVersion = allowed.video().processingVersion();
 
         // A signed-out viewer is bound to their browser rather than to an
         // account. The viewer id was previously the literal string "anonymous",
@@ -157,11 +157,7 @@ public class PlaybackSessionController {
                 videoId.toString(), processingVersion, PlaybackMode.PUBLIC, issued.expiresAt()));
     }
 
-    private void requireNotRevoked(String subjectType, String subjectId) {
-        boolean denied = revocationCache.isDenied(subjectType, subjectId)
-                || revocationReader.isActive(subjectType, subjectId);
-        if (denied) {
-            throw new VideoExceptions.VideoNotReady("Playback is currently restricted");
-        }
+    private boolean isRevoked(String subjectType, String subjectId) {
+        return RevocationChecks.isBlocked(revocationCache, revocationReader, subjectType, subjectId);
     }
 }

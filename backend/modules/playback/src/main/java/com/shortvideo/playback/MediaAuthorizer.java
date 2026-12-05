@@ -1,9 +1,8 @@
 package com.shortvideo.playback;
 
 import com.shortvideo.account.api.AccountDirectory;
-import com.shortvideo.eligibility.api.AccountEligibilityView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
-import com.shortvideo.eligibility.api.VideoEligibilityView;
+import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
 import com.shortvideo.shared.revocation.RevocationChecks;
@@ -217,17 +216,8 @@ class MediaAuthorizer {
     }
 
     private void authorizePublic(String videoId) {
-        VideoEligibilityView videoEligibility = eligibilityDirectory
-                .findVideoEligibility(videoId)
-                .filter(VideoEligibilityView::isVideoEligible)
-                .orElseThrow(() -> new MediaAuthorizationException.Forbidden("Video is not publicly eligible"));
-
-        AccountEligibilityView accountEligibility = eligibilityDirectory
-                .findAccountEligibility(videoEligibility.creatorId())
-                .filter(AccountEligibilityView::isAccountEligible)
-                .orElseThrow(() -> new MediaAuthorizationException.Forbidden("Creator account is not eligible"));
-        if (accountEligibility.accountId() == null) {
-            throw new MediaAuthorizationException.Forbidden("Creator account is not eligible");
+        if (PublicEligibility.evaluate(eligibilityDirectory, videoId) instanceof PublicEligibility.Refused refused) {
+            throw new MediaAuthorizationException.Forbidden(refused.reason());
         }
     }
 
