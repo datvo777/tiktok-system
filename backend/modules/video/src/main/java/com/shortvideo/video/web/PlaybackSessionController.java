@@ -20,6 +20,8 @@ import com.shortvideo.video.domain.VideoService;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -39,6 +41,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/videos")
 @Tag(name = "Playback session")
 public class PlaybackSessionController {
+
+    private static final Logger log = LoggerFactory.getLogger(PlaybackSessionController.class);
+
+    /** The one answer to every refused public session: anyone may ask, so it must not say why. */
+    private static final String PUBLIC_REFUSAL = "This video is not available for playback";
 
     private final VideoService videoService;
     private final AccountDirectory accountDirectory;
@@ -114,17 +121,18 @@ public class PlaybackSessionController {
             @AuthenticationPrincipal AuthenticatedAccount caller,
             HttpServletRequest request) {
 
-        // A missing projection row is unknown state and denies (Rule 9) — no
-        // distinction is made between "not found" and "not yet eligible".
+        // Not found, not eligible and revoked all get the same refusal.
         PublicEligibility eligibility = PublicEligibility.evaluate(eligibilityDirectory, videoId.toString());
         if (eligibility instanceof PublicEligibility.Refused refused) {
-            throw new VideoExceptions.VideoNotReady(refused.reason());
+            throw refusePublic(videoId, refused.reason());
         }
         PublicEligibility.Allowed allowed = (PublicEligibility.Allowed) eligibility;
 
-        if (isRevoked(RevocationSubjects.VIDEO, videoId.toString())
-                || isRevoked(RevocationSubjects.ACCOUNT, allowed.creatorAccountId())) {
-            throw new VideoExceptions.VideoNotReady("Playback is currently restricted");
+        if (isRevoked(RevocationSubjects.VIDEO, videoId.toString())) {
+            throw refusePublic(videoId, "Video is revoked");
+        }
+        if (isRevoked(RevocationSubjects.ACCOUNT, allowed.creatorAccountId())) {
+            throw refusePublic(videoId, "Creator account is revoked");
         }
 
         int processingVersion = allowed.video().processingVersion();
@@ -159,5 +167,10 @@ public class PlaybackSessionController {
 
     private boolean isRevoked(String subjectType, String subjectId) {
         return RevocationChecks.isBlocked(revocationCache, revocationReader, subjectType, subjectId);
+    }
+
+    private VideoExceptions.VideoNotReady refusePublic(UUID videoId, String reason) {
+        log.info("Refused a public playback session for video {}: {}", videoId, reason);
+        return new VideoExceptions.VideoNotReady(PUBLIC_REFUSAL);
     }
 }

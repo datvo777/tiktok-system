@@ -196,6 +196,19 @@ class ModerationPublicationFlowIT {
         ResponseEntity<String> asset = getString("/media/videos/" + videoId + "/1/master.m3u8", mediaHeaders);
         assertThat(asset.getStatusCode()).isEqualTo(HttpStatus.OK);
 
+        // A signed-out viewer gets a session bound to a device cookie, and the two together play.
+        ResponseEntity<Map> anonymousSession =
+                post("/api/v1/videos/" + videoId + "/public-playback-session", null, new HttpHeaders());
+        assertThat(anonymousSession.getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<String> anonymousCookies = anonymousSession.getHeaders().get(HttpHeaders.SET_COOKIE).stream()
+                .map(c -> c.substring(0, c.indexOf(';')))
+                .toList();
+        assertThat(anonymousCookies).anyMatch(c -> c.startsWith("sv_device="));
+        HttpHeaders anonymousMedia = new HttpHeaders();
+        anonymousMedia.add(HttpHeaders.COOKIE, String.join("; ", anonymousCookies));
+        assertThat(getString("/media/videos/" + videoId + "/1/master.m3u8", anonymousMedia).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+
         // 6. Reject: durable revocation, immediate Redis update, and the gateway
         // must deny the very next request within 500 ms of the commit (brief
         // section 20's Milestone 3 timing target — a bounded functional check,
@@ -214,6 +227,15 @@ class ModerationPublicationFlowIT {
         assertThat(afterReject.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(afterReject.getBody()).doesNotContain("#EXTM3U");
         assertThat(elapsed).isLessThan(Duration.ofMillis(500));
+
+        // A signed-out caller is refused without being told whether this video exists or why.
+        ResponseEntity<Map> refused =
+                post("/api/v1/videos/" + videoId + "/public-playback-session", null, new HttpHeaders());
+        ResponseEntity<Map> unknown =
+                post("/api/v1/videos/" + UUID.randomUUID() + "/public-playback-session", null, new HttpHeaders());
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(refused.getBody().get("detail")).isEqualTo(unknown.getBody().get("detail"));
 
         // 7. Confirmed restriction is visible durably, not just in cache.
         Boolean revoked = jdbc.queryForObject(
