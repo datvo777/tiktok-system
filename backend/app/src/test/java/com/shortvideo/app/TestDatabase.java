@@ -21,6 +21,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
  * <pre>
  * TEST_POSTGRES_URL=jdbc:postgresql://localhost:5432/short_video_test \
  * TEST_POSTGRES_USER=short_video_app TEST_POSTGRES_PASSWORD=short_video_app \
+ * TEST_REDIS_HOST=localhost \
  *   mvn -pl backend/app test
  * </pre>
  *

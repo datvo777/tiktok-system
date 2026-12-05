@@ -37,17 +37,15 @@ abstract class AbstractAuthRedisIT extends AbstractDatabaseIT {
 
     @LocalServerPort int port;
 
-    @SuppressWarnings("resource")
     static GenericContainer<?> newRedis() {
-        return new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+        return TestRedis.newContainer();
     }
 
     static void pointAt(DynamicPropertyRegistry registry, GenericContainer<?> redis) {
         if (!redis.isRunning()) {
             redis.start();
         }
-        registry.add("spring.data.redis.host", redis::getHost);
-        registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        TestRedis.register(registry, redis);
         // Repeated logins from loopback would otherwise trip the limiter.
         registry.add("shortvideo.login-rate-limit.enabled", () -> "false");
     }

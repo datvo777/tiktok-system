@@ -2,6 +2,7 @@ package com.shortvideo.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.shortvideo.search.domain.SearchIndexService;
 import com.shortvideo.shared.security.JwtService;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
  * Negative authorization and error-contract coverage.
@@ -62,6 +64,10 @@ class AuthorizationIT extends AbstractDatabaseIT {
 
     @Autowired
     JwtService jwtService;
+
+    /** No OpenSearch runs here, and what this class asks of search is only who may call it. */
+    @MockitoBean
+    SearchIndexService searchIndex;
 
     @LocalServerPort
     int port;

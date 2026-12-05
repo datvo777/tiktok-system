@@ -38,6 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.util.ReflectionUtils;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MinIOContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -74,8 +75,12 @@ class UploadHardeningIT {
             .withUserName("minioadmin")
             .withPassword("minioadmin");
 
+    @Container
+    static GenericContainer<?> redisServer = TestRedis.newContainer();
+
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        TestRedis.register(registry, redisServer);
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);

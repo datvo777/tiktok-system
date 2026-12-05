@@ -6,11 +6,11 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * Base for integration tests that need the application and a database, and nothing else.
+ * Base for integration tests that need the application with its database and Redis, and nothing else.
  *
  * <p>It carries what every such test repeated: the Spring Boot test setup, the database
  * ({@link TestDatabase}: Testcontainers by default, {@code TEST_POSTGRES_URL} for an existing
- * one), and a Kafka address that nothing listens on. Nothing in these tests publishes or consumes
+ * one), the Redis that goes with it ({@link TestRedis}), and a Kafka address that nothing listens on. Nothing in these tests publishes or consumes
  * (the relay is off under the "test" profile), so no broker is needed; listeners only retry their
  * connection in the background.
  *
@@ -34,6 +34,7 @@ abstract class AbstractDatabaseIT {
     @DynamicPropertySource
     static void registerSharedProperties(DynamicPropertyRegistry registry) {
         TestDatabase.register(registry);
+        TestRedis.register(registry);
         registry.add("spring.kafka.bootstrap-servers", () -> "localhost:1");
     }
 }

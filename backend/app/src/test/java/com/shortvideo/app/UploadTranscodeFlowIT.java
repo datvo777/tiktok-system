@@ -42,6 +42,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MinIOContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -83,8 +84,12 @@ class UploadTranscodeFlowIT {
             .withUserName("minioadmin")
             .withPassword("minioadmin");
 
+    @Container
+    static GenericContainer<?> redisServer = TestRedis.newContainer();
+
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        TestRedis.register(registry, redisServer);
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);

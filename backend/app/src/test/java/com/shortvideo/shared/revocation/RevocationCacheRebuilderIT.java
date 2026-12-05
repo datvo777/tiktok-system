@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.shortvideo.app.Application;
 import com.shortvideo.app.TestDatabase;
+import com.shortvideo.app.TestRedis;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
@@ -34,6 +35,7 @@ class RevocationCacheRebuilderIT {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         TestDatabase.register(registry);
+        TestRedis.register(registry);
         registry.add("spring.kafka.bootstrap-servers", () -> "localhost:1");
         registry.add("shortvideo.revocation.rebuild-page-size", () -> "2");
         // The test drives the rebuild itself; the clock should not run one under it.
