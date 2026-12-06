@@ -48,7 +48,6 @@ class MediaAuthorizer {
     private final DurableRevocationReader revocationReader;
     private final DeviceIdentity deviceIdentity;
     private final MeterRegistry meterRegistry;
-    private final Timer.Builder revocationCheckTimerBuilder;
 
     MediaAuthorizer(
             PlaybackTokenService tokenService,
@@ -67,9 +66,6 @@ class MediaAuthorizer {
         this.revocationReader = revocationReader;
         this.deviceIdentity = deviceIdentity;
         this.meterRegistry = meterRegistry;
-        this.revocationCheckTimerBuilder = Timer.builder("media.revocation_check")
-                .description("Latency of the durable revocation check on the media authorization path")
-                .publishPercentileHistogram();
     }
 
     /**
@@ -232,7 +228,13 @@ class MediaAuthorizer {
                     subjectId,
                     staffPreview ? RevocationSources.ignoredByStaffPreview(subjectType) : java.util.Set.of());
         } finally {
-            sample.stop(revocationCheckTimerBuilder.tag("subject_type", subjectType).register(meterRegistry));
+            // A builder per call: Timer.Builder.tag() mutates the builder, so one shared between concurrent
+            // requests could register a timer under another request's subject_type.
+            sample.stop(Timer.builder("media.revocation_check")
+                    .description("Latency of the durable revocation check on the media authorization path")
+                    .publishPercentileHistogram()
+                    .tag("subject_type", subjectType)
+                    .register(meterRegistry));
         }
         if (denied) {
             throw new MediaAuthorizationException.Forbidden("Playback is restricted for " + subjectType);
