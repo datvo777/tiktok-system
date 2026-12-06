@@ -209,6 +209,8 @@ class ModerationPublicationFlowIT {
                 .map(c -> c.substring(0, c.indexOf(';')))
                 .toList();
         assertThat(anonymousCookies).anyMatch(c -> c.startsWith("sv_device="));
+        // The response sets credentials, so no cache may keep it.
+        assertThat(anonymousSession.getHeaders().getCacheControl()).contains("no-store");
         HttpHeaders anonymousMedia = new HttpHeaders();
         anonymousMedia.add(HttpHeaders.COOKIE, String.join("; ", anonymousCookies));
         assertThat(getString("/media/videos/" + videoId + "/1/master.m3u8", anonymousMedia).getStatusCode())
