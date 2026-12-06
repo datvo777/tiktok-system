@@ -1,5 +1,9 @@
 package com.shortvideo.playback;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.minio.GetObjectArgs;
 import io.minio.GetObjectResponse;
 import io.minio.MinioClient;
@@ -9,7 +13,9 @@ import io.minio.errors.ErrorResponseException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -30,15 +36,33 @@ class MediaObjectStreamer {
     private final String bucket;
     private final MediaStreamProperties properties;
     private final Semaphore concurrencyLimiter;
+    private final MeterRegistry meterRegistry;
+    private final Counter rejected;
 
     MediaObjectStreamer(
             MinioClient minioClient,
             @Value("${shortvideo.minio.bucket}") String bucket,
-            MediaStreamProperties properties) {
+            MediaStreamProperties properties,
+            MeterRegistry meterRegistry) {
         this.minioClient = minioClient;
         this.bucket = bucket;
         this.properties = properties;
         this.concurrencyLimiter = new Semaphore(properties.getMaxConcurrentStreams());
+        this.meterRegistry = meterRegistry;
+
+        // What a slow client does to this gateway shows up as slots held, not as errors: the slots in use
+        // climb toward the limit, the hold time stretches, and only then do requests start being refused.
+        Gauge.builder("media.streams.in_use", this,
+                        streamer -> streamer.properties.getMaxConcurrentStreams()
+                                - streamer.concurrencyLimiter.availablePermits())
+                .description("Media streams currently holding a slot")
+                .register(meterRegistry);
+        Gauge.builder("media.streams.limit", properties, MediaStreamProperties::getMaxConcurrentStreams)
+                .description("Configured limit on concurrent media streams")
+                .register(meterRegistry);
+        this.rejected = Counter.builder("media.streams.rejected")
+                .description("Media requests answered 503 because every stream slot was in use")
+                .register(meterRegistry);
     }
 
     PreparedStream prepare(MediaObjectKey key, String rangeHeader) {
@@ -46,8 +70,15 @@ class MediaObjectStreamer {
         try {
             stat = minioClient.statObject(
                     StatObjectArgs.builder().bucket(bucket).object(key.objectKey()).build());
-        } catch (ErrorResponseException notFound) {
-            throw new MediaAuthorizationException.ObjectMissing("No such object");
+        } catch (ErrorResponseException e) {
+            // Only "there is no such object" is a 404. An access-denied or bad-credentials answer from
+            // MinIO is this deployment's fault, and calling it a missing object hides it from whoever is
+            // looking for why every segment is "not found".
+            String code = e.errorResponse().code();
+            if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)) {
+                throw new MediaAuthorizationException.ObjectMissing("No such object");
+            }
+            throw new IllegalStateException("Failed to stat media object", e);
         } catch (Exception e) {
             throw new IllegalStateException("Failed to stat media object", e);
         }
@@ -71,8 +102,13 @@ class MediaObjectStreamer {
         // fewer — which hls.js reads as a corrupt segment and retries, adding load
         // to a gateway that was already saturated.
         if (!concurrencyLimiter.tryAcquire()) {
+            rejected.increment();
             throw new MediaStreamsExhaustedException("Too many concurrent media streams");
         }
+        long acquiredAtNanos = System.nanoTime();
+        // How the slot's holder ended: the body sets it, and a slot given back by the caller before the
+        // body ever ran keeps "not_started".
+        AtomicReference<String> outcome = new AtomicReference<>("not_started");
 
         // The slot is held from here until the body finishes, but the body only runs if the caller gets
         // as far as returning the response. Idempotent so the body and the caller's failure path can both
@@ -81,11 +117,19 @@ class MediaObjectStreamer {
         Runnable release = () -> {
             if (released.compareAndSet(false, true)) {
                 concurrencyLimiter.release();
+                Timer.builder("media.stream.hold")
+                        .description("How long a media stream held its slot, from taking it to giving it back")
+                        .publishPercentileHistogram()
+                        .tag("outcome", outcome.get())
+                        .register(meterRegistry)
+                        .record(System.nanoTime() - acquiredAtNanos, TimeUnit.NANOSECONDS);
             }
         };
         StreamingResponseBody body = out -> {
+            outcome.set("failed");
             try {
                 streamRange(key.objectKey(), offset, length, out);
+                outcome.set("completed");
             } finally {
                 release.run();
             }

@@ -224,10 +224,12 @@ management:
         "[http.server.requests]": true
         "[media.authorization]": true
         "[media.revocation_check]": true
+        "[media.stream.hold]": true
       percentiles:
         "[http.server.requests]": 0.5, 0.95, 0.99
         "[media.authorization]": 0.5, 0.95, 0.99
         "[media.revocation_check]": 0.5, 0.95, 0.99
+        "[media.stream.hold]": 0.5, 0.95, 0.99
   tracing:
     sampling:
       # Sample everything locally (brief Milestone 8: OpenTelemetry traces).

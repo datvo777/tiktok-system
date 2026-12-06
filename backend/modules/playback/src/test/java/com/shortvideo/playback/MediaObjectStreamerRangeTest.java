@@ -3,6 +3,7 @@ package com.shortvideo.playback;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.shortvideo.playback.MediaObjectStreamer.Range;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -18,7 +19,8 @@ import org.junit.jupiter.api.Test;
  */
 class MediaObjectStreamerRangeTest {
 
-    private final MediaObjectStreamer streamer = new MediaObjectStreamer(null, "bucket", new MediaStreamProperties());
+    private final MediaObjectStreamer streamer = new MediaObjectStreamer(
+            null, "bucket", new MediaStreamProperties(), new SimpleMeterRegistry());
     private static final long TOTAL_SIZE = 1000;
 
     private Range parse(String header) {
