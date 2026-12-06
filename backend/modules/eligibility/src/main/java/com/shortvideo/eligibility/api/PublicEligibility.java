@@ -5,13 +5,28 @@ package com.shortvideo.eligibility.api;
  * issues a public session and the media gateway that re-checks it, so the two cannot drift apart.
  * Revocation is not covered here: each caller checks it in its own place in the authority order.
  *
- * <p>A {@code reason} says which conjunct failed. It is for logs: a viewer must not be told which.
+ * <p>A {@link Reason} says which conjunct failed. It is for logs and metrics: a viewer must not be told which.
  */
 public sealed interface PublicEligibility {
 
     record Allowed(VideoEligibilityView video, String creatorAccountId) implements PublicEligibility {}
 
-    record Refused(String reason) implements PublicEligibility {}
+    record Refused(Reason reason) implements PublicEligibility {}
+
+    enum Reason {
+        VIDEO_NOT_ELIGIBLE("Video is not publicly eligible"),
+        CREATOR_NOT_ELIGIBLE("Creator account is not eligible");
+
+        private final String description;
+
+        Reason(String description) {
+            this.description = description;
+        }
+
+        public String description() {
+            return description;
+        }
+    }
 
     /** A missing projection row is unknown state, and unknown denies (Rule 9). */
     static PublicEligibility evaluate(EligibilityDirectory directory, String videoId) {
@@ -20,13 +35,13 @@ public sealed interface PublicEligibility {
                 .filter(VideoEligibilityView::isVideoEligible)
                 .orElse(null);
         if (video == null) {
-            return new Refused("Video is not publicly eligible");
+            return new Refused(Reason.VIDEO_NOT_ELIGIBLE);
         }
         return directory
                 .findAccountEligibility(video.creatorId())
                 .filter(AccountEligibilityView::isAccountEligible)
                 .filter(account -> account.accountId() != null)
                 .<PublicEligibility>map(account -> new Allowed(video, account.accountId()))
-                .orElseGet(() -> new Refused("Creator account is not eligible"));
+                .orElseGet(() -> new Refused(Reason.CREATOR_NOT_ELIGIBLE));
     }
 }

@@ -27,6 +27,7 @@ import com.shortvideo.shared.security.PlaybackTokenService;
 import com.shortvideo.video.domain.PublicPlaybackRateLimiter;
 import com.shortvideo.video.domain.VideoExceptions;
 import com.shortvideo.video.domain.VideoService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
@@ -48,9 +49,10 @@ class PlaybackSessionControllerTest {
     private final PlaybackCookies cookies = mock(PlaybackCookies.class);
     private final DeviceIdentity deviceIdentity = mock(DeviceIdentity.class);
     private final PublicPlaybackRateLimiter rateLimiter = mock(PublicPlaybackRateLimiter.class);
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final PlaybackSessionController controller = new PlaybackSessionController(
             mock(VideoService.class), mock(AccountDirectory.class), eligibility, cache, reader, tokenService,
-            cookies, deviceIdentity, rateLimiter, new ClientIpResolver(false, 1));
+            cookies, deviceIdentity, rateLimiter, new ClientIpResolver(false, 1), meters);
 
     private final UUID videoId = UUID.randomUUID();
     private final String creator = UUID.randomUUID().toString();
@@ -92,6 +94,7 @@ class PlaybackSessionControllerTest {
         assertThat(response.getHeaders().get(HttpHeaders.SET_COOKIE))
                 .anyMatch(c -> c.startsWith("sv_playback="))
                 .anyMatch(c -> c.startsWith("sv_device=new-device"));
+        assertThat(counted("issued", "none")).isEqualTo(1);
     }
 
     @Test
@@ -124,6 +127,8 @@ class PlaybackSessionControllerTest {
 
         when(eligibility.findVideoEligibility(videoId.toString())).thenReturn(Optional.empty());
         assertRefused();
+
+        assertThat(counted("refused", "video_not_eligible")).isEqualTo(2);
     }
 
     @Test
@@ -131,6 +136,7 @@ class PlaybackSessionControllerTest {
         creator(false);
 
         assertRefused();
+        assertThat(counted("refused", "creator_not_eligible")).isEqualTo(1);
     }
 
     @Test
@@ -141,6 +147,9 @@ class PlaybackSessionControllerTest {
         when(reader.isActive(RevocationSubjects.VIDEO, videoId.toString())).thenReturn(false);
         when(cache.isDenied(RevocationSubjects.ACCOUNT, creator)).thenReturn(true);
         assertRefused();
+
+        assertThat(counted("refused", "video_revoked")).isEqualTo(1);
+        assertThat(counted("refused", "creator_revoked")).isEqualTo(1);
     }
 
     @Test
@@ -154,6 +163,11 @@ class PlaybackSessionControllerTest {
                 .isInstanceOf(VideoExceptions.PlaybackSessionRateLimited.class);
 
         verifyNoInteractions(eligibility, cache, reader, tokenService);
+        assertThat(counted("throttled", "rate_limited")).isEqualTo(1);
+    }
+
+    private double counted(String outcome, String reason) {
+        return meters.counter("playback.public_session", "outcome", outcome, "reason", reason).count();
     }
 
     private void assertRefused() {

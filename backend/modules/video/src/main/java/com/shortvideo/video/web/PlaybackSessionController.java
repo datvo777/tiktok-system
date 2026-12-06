@@ -1,5 +1,6 @@
 package com.shortvideo.video.web;
 
+import java.util.Locale;
 import java.util.UUID;
 import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.account.api.AccountView;
@@ -19,6 +20,7 @@ import com.shortvideo.video.api.VideoPlaybackView;
 import com.shortvideo.video.domain.PublicPlaybackRateLimiter;
 import com.shortvideo.video.domain.VideoExceptions;
 import com.shortvideo.video.domain.VideoService;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -49,6 +51,12 @@ public class PlaybackSessionController {
     /** The one answer to every refused public session: anyone may ask, so it must not say why. */
     private static final String PUBLIC_REFUSAL = "This video is not available for playback";
 
+    /**
+     * Public session requests that were decided, tagged {@code outcome} and {@code reason}. A request that
+     * fails on a dependency is not counted here; it shows in the HTTP server metrics as a 5xx.
+     */
+    private static final String PUBLIC_SESSION_COUNTER = "playback.public_session";
+
     private final VideoService videoService;
     private final AccountDirectory accountDirectory;
     private final EligibilityDirectory eligibilityDirectory;
@@ -59,6 +67,7 @@ public class PlaybackSessionController {
     private final DeviceIdentity deviceIdentity;
     private final PublicPlaybackRateLimiter publicRateLimiter;
     private final ClientIpResolver clientIpResolver;
+    private final MeterRegistry meterRegistry;
 
     public PlaybackSessionController(
             VideoService videoService,
@@ -70,7 +79,8 @@ public class PlaybackSessionController {
             PlaybackCookies playbackCookies,
             DeviceIdentity deviceIdentity,
             PublicPlaybackRateLimiter publicRateLimiter,
-            ClientIpResolver clientIpResolver) {
+            ClientIpResolver clientIpResolver,
+            MeterRegistry meterRegistry) {
         this.videoService = videoService;
         this.accountDirectory = accountDirectory;
         this.eligibilityDirectory = eligibilityDirectory;
@@ -81,6 +91,7 @@ public class PlaybackSessionController {
         this.deviceIdentity = deviceIdentity;
         this.publicRateLimiter = publicRateLimiter;
         this.clientIpResolver = clientIpResolver;
+        this.meterRegistry = meterRegistry;
     }
 
     @PostMapping("/{videoId}/preview-playback-session")
@@ -130,20 +141,26 @@ public class PlaybackSessionController {
             HttpServletRequest request) {
 
         // Before any state is read, so a throttled caller costs the database nothing.
-        publicRateLimiter.checkAllowed(clientIpResolver.resolve(request));
+        try {
+            publicRateLimiter.checkAllowed(clientIpResolver.resolve(request));
+        } catch (VideoExceptions.PlaybackSessionRateLimited e) {
+            countPublicSession("throttled", "rate_limited");
+            throw e;
+        }
 
         // Not found, not eligible and revoked all get the same refusal.
         PublicEligibility eligibility = PublicEligibility.evaluate(eligibilityDirectory, videoId.toString());
         if (eligibility instanceof PublicEligibility.Refused refused) {
-            throw refusePublic(videoId, refused.reason());
+            throw refusePublic(
+                    videoId, refused.reason().name().toLowerCase(Locale.ROOT), refused.reason().description());
         }
         PublicEligibility.Allowed allowed = (PublicEligibility.Allowed) eligibility;
 
         if (isRevoked(RevocationSubjects.VIDEO, videoId.toString())) {
-            throw refusePublic(videoId, "Video is revoked");
+            throw refusePublic(videoId, "video_revoked", "Video is revoked");
         }
         if (isRevoked(RevocationSubjects.ACCOUNT, allowed.creatorAccountId())) {
-            throw refusePublic(videoId, "Creator account is revoked");
+            throw refusePublic(videoId, "creator_revoked", "Creator account is revoked");
         }
 
         int processingVersion = allowed.video().processingVersion();
@@ -172,6 +189,7 @@ public class PlaybackSessionController {
             // is what establishes the device on a first visit.
             response.header(HttpHeaders.SET_COOKIE, deviceIdentity.cookie(deviceId).toString());
         }
+        countPublicSession("issued", "none");
         return response.body(new VideoDtos.PlaybackSessionResponse(
                 videoId.toString(), processingVersion, PlaybackMode.PUBLIC, issued.expiresAt()));
     }
@@ -180,8 +198,13 @@ public class PlaybackSessionController {
         return RevocationChecks.isBlocked(revocationCache, revocationReader, subjectType, subjectId);
     }
 
-    private VideoExceptions.VideoNotReady refusePublic(UUID videoId, String reason) {
+    private VideoExceptions.VideoNotReady refusePublic(UUID videoId, String reasonTag, String reason) {
+        countPublicSession("refused", reasonTag);
         log.info("Refused a public playback session for video {}: {}", videoId, reason);
         return new VideoExceptions.VideoNotReady(PUBLIC_REFUSAL);
+    }
+
+    private void countPublicSession(String outcome, String reason) {
+        meterRegistry.counter(PUBLIC_SESSION_COUNTER, "outcome", outcome, "reason", reason).increment();
     }
 }

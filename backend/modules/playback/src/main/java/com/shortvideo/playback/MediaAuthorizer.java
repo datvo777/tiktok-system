@@ -217,7 +217,7 @@ class MediaAuthorizer {
 
     private void authorizePublic(String videoId) {
         if (PublicEligibility.evaluate(eligibilityDirectory, videoId) instanceof PublicEligibility.Refused refused) {
-            throw new MediaAuthorizationException.Forbidden(refused.reason());
+            throw new MediaAuthorizationException.Forbidden(refused.reason().description());
         }
     }
 
