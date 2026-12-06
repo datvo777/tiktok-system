@@ -18,6 +18,12 @@ import org.springframework.stereotype.Service;
  * and stamped with a {@code typ} claim this parser requires, so a playback cookie
  * and an API session token can never be substituted for one another regardless of
  * what claims they happen to carry.
+ *
+ * <p>HS256 fits only while the issuer and every verifier are this application:
+ * whoever can verify a token can also mint one. Before verification moves to a CDN
+ * edge, sign with an asymmetric algorithm and a {@code kid} so the edge holds
+ * public keys only. {@link DeviceIdentity} shares this key and would need the same
+ * treatment.
  */
 @Service
 public class PlaybackTokenService {
