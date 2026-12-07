@@ -31,6 +31,7 @@ public class SearchIndexService {
 
     private static final Logger log = LoggerFactory.getLogger(SearchIndexService.class);
     private static final String INDEX = "videos";
+    private static final String INDEX_TEMPLATE = "videos-template";
 
     private final RestClient client;
     /** Set once the index is known to exist, so the lazy retry stops probing. */
@@ -58,31 +59,56 @@ public class SearchIndexService {
         }
     }
 
-    /** @return true when the index is known to exist. */
+    /**
+     * Makes sure the index exists and was created from {@link #INDEX_TEMPLATE}.
+     *
+     * <p>The mapping lives in an index template rather than in the create call. A
+     * template applies to any creation of a matching index, including the implicit
+     * one OpenSearch performs when a document is written to an index that does not
+     * exist yet. Without it, that first write would let OpenSearch guess field types
+     * (a handle would become analysed text, an id would stop matching a {@code term}
+     * query) and a mapping cannot be changed in place afterwards.
+     *
+     * <p>Installing a template is a create-or-replace, so it is safe to repeat and
+     * safe for several instances to run at once. The index is created only after the
+     * template is in place; if the template could not be installed, nothing is
+     * created, because an index made now would get a guessed mapping.
+     *
+     * @return true when the index is known to exist.
+     */
     private boolean tryEnsureIndex() {
         if (indexReady) {
             return true;
         }
-        Map<String, Object> mapping = Map.of(
-                "mappings", Map.of(
-                        "properties", Map.of(
-                                "videoId", Map.of("type", "keyword"),
-                                "creatorId", Map.of("type", "keyword"),
-                                "creatorDisplayName", Map.of("type", "text"),
-                                // keyword, not text: a handle is one indivisible
-                                // token that people type exactly, so it should not
-                                // be split on underscores or stemmed.
-                                "creatorHandle", Map.of("type", "keyword"),
-                                "title", Map.of("type", "text"),
-                                "description", Map.of("type", "text"),
-                                "publishedAt", Map.of("type", "date"))));
+        Map<String, Object> template = Map.of(
+                "index_patterns", List.of(INDEX),
+                "template", Map.of(
+                        "mappings", Map.of(
+                                "properties", Map.of(
+                                        "videoId", Map.of("type", "keyword"),
+                                        "creatorId", Map.of("type", "keyword"),
+                                        "creatorDisplayName", Map.of("type", "text"),
+                                        // keyword, not text: a handle is one indivisible
+                                        // token that people type exactly, so it should not
+                                        // be split on underscores or stemmed.
+                                        "creatorHandle", Map.of("type", "keyword"),
+                                        "title", Map.of("type", "text"),
+                                        "description", Map.of("type", "text"),
+                                        "publishedAt", Map.of("type", "date")))));
         try {
+            HttpStatusCode templateStatus = client.put()
+                    .uri("/_index_template/{name}", INDEX_TEMPLATE)
+                    .body(template)
+                    .exchange((request, resp) -> resp.getStatusCode());
+            if (!templateStatus.is2xxSuccessful()) {
+                log.warn("Unexpected status installing OpenSearch index template '{}': {}", INDEX_TEMPLATE, templateStatus);
+                return false;
+            }
             HttpStatusCode status = client.put()
                     .uri("/{index}", INDEX)
-                    .body(mapping)
                     .exchange((request, resp) -> resp.getStatusCode());
             if (status.is2xxSuccessful()) {
-                log.info("OpenSearch index '{}' created", INDEX);
+                log.info("OpenSearch index '{}' created from template '{}'", INDEX, INDEX_TEMPLATE);
                 indexReady = true;
             } else if (status.value() == 400) {
                 log.info("OpenSearch index '{}' already exists", INDEX);
@@ -106,6 +132,13 @@ public class SearchIndexService {
             String description,
             String publishedAt,
             long version) {
+        // The write path prepares the index too: if startup could not, and an event
+        // arrives before any search does, the write would otherwise create the index
+        // implicitly with a guessed mapping. Failing here is redelivered like any
+        // other failed write.
+        if (!tryEnsureIndex()) {
+            throw new SearchUnavailableException("OpenSearch index '" + INDEX + "' is not ready", null);
+        }
         Map<String, Object> doc = new LinkedHashMap<>();
         doc.put("videoId", videoId);
         doc.put("creatorId", creatorId);
