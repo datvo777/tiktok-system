@@ -17,7 +17,7 @@ The backend runs on the host, so the upstream is `host.docker.internal:8080`.
 | Backend | Why |
 |---|---|
 | `SHORTVIDEO_RATE_LIMIT_TRUST_FORWARDED_FOR=true` and `SHORTVIDEO_RATE_LIMIT_TRUSTED_HOP_COUNT=1` | Behind a proxy every request comes from the proxy's address; without this the per-IP login, register and public playback session limits become one shared bucket. nginx overwrites `X-Forwarded-For` with the client address, which is what a hop count of 1 reads. |
-| `TOMCAT_KEEP_ALIVE_TIMEOUT` unset (60 s) | The upstream pool's idle timeout (30 s) must be shorter than Tomcat's, otherwise nginx reuses a connection Tomcat just closed and answers 502. Do not set the 5 s value from the benchmark notes when a proxy is in front. |
+| `TOMCAT_KEEP_ALIVE_TIMEOUT` at its default (60 s) | The upstream pool's idle timeout (30 s) must be shorter than Tomcat's, otherwise nginx reuses a connection Tomcat just closed and answers 502. Do not set the 5 s value from the benchmark notes when a proxy is in front. |
 | `REALTIME_ENABLED=true` and a web build with `VITE_REALTIME=true` | Both sides, or no stream is opened. Off by default. |
 
 On Docker Desktop the client address nginx sees is the VM's gateway, not the browser's, so locally every
