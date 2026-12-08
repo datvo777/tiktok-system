@@ -1,0 +1,139 @@
+package com.shortvideo.search.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
+
+class SearchIndexServiceTest {
+
+    private static final String BASE = "http://opensearch.test";
+
+    private MockRestServiceServer server;
+    private SearchIndexService service;
+
+    @BeforeEach
+    void setUp() {
+        RestClient.Builder builder = RestClient.builder().baseUrl(BASE);
+        server = MockRestServiceServer.bindTo(builder).build();
+        service = new SearchIndexService(builder.build());
+    }
+
+    private void expectTemplateInstalled() {
+        server.expect(requestTo(BASE + "/_index_template/videos-template"))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(jsonPath("$.index_patterns[0]").value("videos"))
+                .andExpect(jsonPath("$.template.mappings.properties.creatorHandle.type").value("keyword"))
+                .andExpect(jsonPath("$.template.mappings.properties.creatorId.type").value("keyword"))
+                .andExpect(jsonPath("$.template.mappings.properties.publishedAt.type").value("date"))
+                .andRespond(withSuccess("{\"acknowledged\":true}", MediaType.APPLICATION_JSON));
+    }
+
+    private void expectIndexCreatedEmpty() {
+        // The mapping comes from the template, so the create call carries no body.
+        server.expect(requestTo(BASE + "/videos"))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(content().string(""))
+                .andRespond(withSuccess("{\"acknowledged\":true}", MediaType.APPLICATION_JSON));
+    }
+
+    private static final String EMPTY_HITS = "{\"hits\":{\"hits\":[]}}";
+
+    @Test
+    void installsTheTemplateBeforeCreatingTheIndex() {
+        expectTemplateInstalled();
+        expectIndexCreatedEmpty();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        assertThat(service.search("dat", 0, 21)).isEmpty();
+
+        server.verify();
+    }
+
+    @Test
+    void anExistingIndexAnswering400IsTreatedAsReadyAndNotProbedAgain() {
+        expectTemplateInstalled();
+        server.expect(requestTo(BASE + "/videos")).andRespond(withBadRequest());
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+        // Second search: no template or index call is expected, only the query.
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        service.search("dat", 0, 21);
+        service.search("dat", 0, 21);
+
+        server.verify();
+    }
+
+    @Test
+    void doesNotCreateTheIndexWhenTheTemplateCouldNotBeInstalled() {
+        server.expect(requestTo(BASE + "/_index_template/videos-template")).andRespond(withServerError());
+        // No create-index call is expected: an index made now would get a guessed mapping.
+        server.expect(requestTo(BASE + "/videos/_search")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> service.search("dat", 0, 21)).isInstanceOf(SearchUnavailableException.class);
+
+        server.verify();
+    }
+
+    @Test
+    void aWriteIsRefusedWhileTheIndexIsNotReady() {
+        server.expect(requestTo(BASE + "/_index_template/videos-template")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> service.indexVideo("v1", "c1", "Dat", "dat", "t", "d", "2026-01-01T00:00:00Z", 1L))
+                .isInstanceOf(SearchUnavailableException.class);
+
+        // No document PUT was attempted, so nothing could have created the index implicitly.
+        server.verify();
+    }
+
+    @Test
+    void aRemovalIsRefusedWhileTheIndexIsNotReady() {
+        server.expect(requestTo(BASE + "/_index_template/videos-template")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> service.removeVideo("v1", 2L)).isInstanceOf(SearchUnavailableException.class);
+
+        // No DELETE was attempted: with an external version it creates a missing index too.
+        server.verify();
+    }
+
+    @Test
+    void aRemovalGoesThroughOnceTheIndexIsReady() {
+        expectTemplateInstalled();
+        expectIndexCreatedEmpty();
+        server.expect(requestTo(BASE + "/videos/_doc/v1?version=2&version_type=external"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        service.removeVideo("v1", 2L);
+
+        server.verify();
+    }
+
+    @Test
+    void aWriteGoesThroughOnceTheIndexIsReady() {
+        expectTemplateInstalled();
+        expectIndexCreatedEmpty();
+        server.expect(requestTo(BASE + "/videos/_doc/v1?version=1&version_type=external"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        service.indexVideo("v1", "c1", "Dat", "dat", "t", "d", "2026-01-01T00:00:00Z", 1L);
+
+        server.verify();
+    }
+}
