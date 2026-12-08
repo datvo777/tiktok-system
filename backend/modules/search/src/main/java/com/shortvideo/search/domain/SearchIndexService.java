@@ -132,13 +132,6 @@ public class SearchIndexService {
             String description,
             String publishedAt,
             long version) {
-        // The write path prepares the index too: if startup could not, and an event
-        // arrives before any search does, the write would otherwise create the index
-        // implicitly with a guessed mapping. Failing here is redelivered like any
-        // other failed write.
-        if (!tryEnsureIndex()) {
-            throw new SearchUnavailableException("OpenSearch index '" + INDEX + "' is not ready", null);
-        }
         Map<String, Object> doc = new LinkedHashMap<>();
         doc.put("videoId", videoId);
         doc.put("creatorId", creatorId);
@@ -242,6 +235,13 @@ public class SearchIndexService {
     }
 
     private void write(String method, String videoId, long version, Map<String, Object> doc) {
+        // Writes prepare the index too: if startup could not, and an event arrives before any
+        // search does, OpenSearch would create the index implicitly, before the template exists.
+        // That includes a removal, since a DELETE with an external version creates a missing
+        // index as well. Failing here is redelivered like any other failed write.
+        if (!tryEnsureIndex()) {
+            throw new SearchUnavailableException("OpenSearch index '" + INDEX + "' is not ready", null);
+        }
         try {
             HttpStatusCode status = "DELETE".equals(method)
                     ? client.delete()

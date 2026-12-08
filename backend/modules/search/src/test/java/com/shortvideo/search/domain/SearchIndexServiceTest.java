@@ -102,6 +102,29 @@ class SearchIndexServiceTest {
     }
 
     @Test
+    void aRemovalIsRefusedWhileTheIndexIsNotReady() {
+        server.expect(requestTo(BASE + "/_index_template/videos-template")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> service.removeVideo("v1", 2L)).isInstanceOf(SearchUnavailableException.class);
+
+        // No DELETE was attempted: with an external version it creates a missing index too.
+        server.verify();
+    }
+
+    @Test
+    void aRemovalGoesThroughOnceTheIndexIsReady() {
+        expectTemplateInstalled();
+        expectIndexCreatedEmpty();
+        server.expect(requestTo(BASE + "/videos/_doc/v1?version=2&version_type=external"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        service.removeVideo("v1", 2L);
+
+        server.verify();
+    }
+
+    @Test
     void aWriteGoesThroughOnceTheIndexIsReady() {
         expectTemplateInstalled();
         expectIndexCreatedEmpty();
