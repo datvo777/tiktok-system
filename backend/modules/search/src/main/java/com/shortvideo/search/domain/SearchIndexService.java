@@ -1,12 +1,14 @@
 package com.shortvideo.search.domain;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatusCode;
@@ -39,13 +41,23 @@ public class SearchIndexService {
     private static final String INDEX_TEMPLATE = "videos-template";
     /** OpenSearch's default {@code index.max_result_window}: a query reaching past it is refused. */
     private static final int MAX_RESULT_WINDOW = 10_000;
+    private static final Duration ENSURE_RETRY_INTERVAL = Duration.ofSeconds(30);
 
     private final RestClient client;
+    private final LongSupplier nanoTime;
     /** Set once the index is known to exist, so the lazy retry stops probing. */
     private volatile boolean indexReady;
+    /** When the index was last prepared, successfully or not; null before the first attempt. */
+    private volatile Long lastEnsureAttempt;
 
+    @Autowired
     public SearchIndexService(RestClient openSearchClient) {
+        this(openSearchClient, System::nanoTime);
+    }
+
+    SearchIndexService(RestClient openSearchClient, LongSupplier nanoTime) {
         this.client = openSearchClient;
+        this.nanoTime = nanoTime;
     }
 
     /**
@@ -87,6 +99,7 @@ public class SearchIndexService {
         if (indexReady) {
             return true;
         }
+        lastEnsureAttempt = nanoTime.getAsLong();
         Map<String, Object> template = Map.of(
                 "index_patterns", List.of(INDEX),
                 "template", Map.of(
@@ -224,7 +237,11 @@ public class SearchIndexService {
         body.put("from", from);
         body.put("size", Math.min(size, MAX_RESULT_WINDOW - from));
 
-        tryEnsureIndex();
+        // Not on every search while it keeps failing: each attempt can wait out a timeout of
+        // its own before the query waits out another.
+        if (ensureRetryDue()) {
+            tryEnsureIndex();
+        }
         Map<String, Object> response;
         try {
             response = client.post()
@@ -256,6 +273,11 @@ public class SearchIndexService {
                 .filter(Map.class::isInstance)
                 .map(source -> (Map<String, Object>) source)
                 .toList();
+    }
+
+    private boolean ensureRetryDue() {
+        Long last = lastEnsureAttempt;
+        return last == null || nanoTime.getAsLong() - last >= ENSURE_RETRY_INTERVAL.toNanos();
     }
 
     private static SearchUnavailableException unavailable(RestClientException e) {

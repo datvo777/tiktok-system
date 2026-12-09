@@ -13,6 +13,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -28,12 +30,13 @@ class SearchIndexServiceTest {
 
     private MockRestServiceServer server;
     private SearchIndexService service;
+    private final AtomicLong nanoTime = new AtomicLong();
 
     @BeforeEach
     void setUp() {
         RestClient.Builder builder = RestClient.builder().baseUrl(BASE);
         server = MockRestServiceServer.bindTo(builder).build();
-        service = new SearchIndexService(builder.build());
+        service = new SearchIndexService(builder.build(), nanoTime::get);
     }
 
     private void expectTemplateInstalled() {
@@ -200,6 +203,25 @@ class SearchIndexServiceTest {
                 .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
 
         assertThatThrownBy(() -> service.search("dat", 0, 21)).isInstanceOf(SearchUnavailableException.class);
+        nanoTime.addAndGet(Duration.ofSeconds(30).toNanos());
+        service.search("dat", 0, 21);
+
+        server.verify();
+    }
+
+    @Test
+    void aFailedPreparationIsNotRepeatedBySearchesForThirtySeconds() {
+        server.expect(requestTo(BASE + "/_index_template/videos-template")).andRespond(withServerError());
+        server.expect(requestTo(BASE + "/videos/_search")).andRespond(withServerError());
+        server.expect(requestTo(BASE + "/videos/_search")).andRespond(withServerError());
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> service.search("dat", 0, 21)).isInstanceOf(SearchUnavailableException.class);
+        nanoTime.addAndGet(Duration.ofSeconds(29).toNanos());
+        assertThatThrownBy(() -> service.search("dat", 0, 21)).isInstanceOf(SearchUnavailableException.class);
+        nanoTime.addAndGet(Duration.ofSeconds(1).toNanos());
         service.search("dat", 0, 21);
 
         server.verify();
