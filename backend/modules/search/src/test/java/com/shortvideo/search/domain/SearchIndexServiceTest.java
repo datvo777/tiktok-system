@@ -45,6 +45,8 @@ class SearchIndexServiceTest {
                 .andExpect(jsonPath("$.index_patterns[0]").value("videos"))
                 .andExpect(jsonPath("$.template.mappings.properties.creatorHandle.type").value("keyword"))
                 .andExpect(jsonPath("$.template.mappings.properties.creatorId.type").value("keyword"))
+                .andExpect(jsonPath("$.template.settings.analysis.analyzer.folded.filter[1]").value("asciifolding"))
+                .andExpect(jsonPath("$.template.mappings.properties.title.fields.folded.analyzer").value("folded"))
                 .andExpect(jsonPath("$.template.mappings.properties.publishedAt.type").value("date"))
                 .andRespond(withSuccess("{\"acknowledged\":true}", MediaType.APPLICATION_JSON));
     }
@@ -148,6 +150,18 @@ class SearchIndexServiceTest {
     private void expectIndexReady() {
         expectTemplateInstalled();
         expectIndexCreatedEmpty();
+    }
+
+    @Test
+    void aTypedHandleIsMatchedWhateverItsCaseAndLeadingAt() {
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andExpect(jsonPath("$.query.multi_match.query").value("dat_vo"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        service.search("@Dat_Vo", 0, 21);
+
+        server.verify();
     }
 
     @Test

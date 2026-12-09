@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.LongSupplier;
 import org.slf4j.Logger;
@@ -100,20 +101,29 @@ public class SearchIndexService {
             return true;
         }
         lastEnsureAttempt = nanoTime.getAsLong();
+        // Text is matched twice: as written, and with diacritics folded away, so that "viet"
+        // finds "Việt" while an exact spelling still ranks first.
+        Map<String, Object> foldedText = Map.of(
+                "type", "text",
+                "fields", Map.of("folded", Map.of("type", "text", "analyzer", "folded")));
         Map<String, Object> template = Map.of(
                 "index_patterns", List.of(INDEX),
                 "template", Map.of(
+                        "settings", Map.of("analysis", Map.of("analyzer", Map.of("folded", Map.of(
+                                "type", "custom",
+                                "tokenizer", "standard",
+                                "filter", List.of("lowercase", "asciifolding"))))),
                         "mappings", Map.of(
                                 "properties", Map.of(
                                         "videoId", Map.of("type", "keyword"),
                                         "creatorId", Map.of("type", "keyword"),
-                                        "creatorDisplayName", Map.of("type", "text"),
+                                        "creatorDisplayName", foldedText,
                                         // keyword, not text: a handle is one indivisible
                                         // token that people type exactly, so it should not
                                         // be split on underscores or stemmed.
                                         "creatorHandle", Map.of("type", "keyword"),
-                                        "title", Map.of("type", "text"),
-                                        "description", Map.of("type", "text"),
+                                        "title", foldedText,
+                                        "description", foldedText,
                                         "publishedAt", Map.of("type", "date")))));
         try {
             HttpStatusCode templateStatus = client.put()
@@ -185,7 +195,10 @@ public class SearchIndexService {
         // A leading @ is how people write a handle; it is not part of the token
         // the index holds, so searching "@dat" has to match the same document as
         // "dat".
-        String normalised = query.startsWith("@") ? query.substring(1) : query;
+        String withoutAt = query.startsWith("@") ? query.substring(1) : query;
+        // Handles are stored lower-case and the keyword field compares exactly. The text fields
+        // lower-case their input anyway, so this changes nothing for them.
+        String normalised = withoutAt.toLowerCase(Locale.ROOT);
         return runQuery(
                 Map.of(
                         "multi_match", Map.of(
@@ -194,7 +207,10 @@ public class SearchIndexService {
                                 // looking for that person, not for videos whose
                                 // description happens to contain the word.
                                 "fields", List.of(
-                                        "creatorHandle^3", "creatorDisplayName^2", "title", "description"))),
+                                        "creatorHandle^6",
+                                        "creatorDisplayName^4", "creatorDisplayName.folded^2",
+                                        "title^2", "title.folded",
+                                        "description^2", "description.folded"))),
                 null,
                 from,
                 size);
