@@ -1,8 +1,11 @@
 package com.shortvideo.search.web;
 
 import com.shortvideo.search.domain.SearchIndexService;
+import com.shortvideo.search.domain.SearchRateLimiter;
+import com.shortvideo.shared.security.ClientIpResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -24,8 +27,14 @@ public class SearchController {
 
     private final SearchIndexService indexService;
 
-    public SearchController(SearchIndexService indexService) {
+    private final SearchRateLimiter rateLimiter;
+    private final ClientIpResolver clientIpResolver;
+
+    public SearchController(
+            SearchIndexService indexService, SearchRateLimiter rateLimiter, ClientIpResolver clientIpResolver) {
         this.indexService = indexService;
+        this.rateLimiter = rateLimiter;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @GetMapping
@@ -36,7 +45,9 @@ public class SearchController {
             // match clause), but no cost ceiling either.
             @RequestParam @NotBlank @Size(max = 128) String q,
             @RequestParam(defaultValue = "0") @Min(0) @Max(1000) int page,
-            @RequestParam(defaultValue = "" + DEFAULT_LIMIT) @Min(1) @Max(50) int limit) {
+            @RequestParam(defaultValue = "" + DEFAULT_LIMIT) @Min(1) @Max(50) int limit,
+            HttpServletRequest request) {
+        rateLimiter.checkAllowed(clientIpResolver.resolve(request));
         // One extra hit answers "is there another page?" without a second count
         // query; it is dropped before the page is returned.
         var raw = indexService.search(q, page * limit, limit + 1);

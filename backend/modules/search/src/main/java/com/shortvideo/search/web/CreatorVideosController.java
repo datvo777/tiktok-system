@@ -1,8 +1,11 @@
 package com.shortvideo.search.web;
 
 import com.shortvideo.search.domain.SearchIndexService;
+import com.shortvideo.search.domain.SearchRateLimiter;
+import com.shortvideo.shared.security.ClientIpResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.util.List;
@@ -25,14 +28,23 @@ public class CreatorVideosController {
 
     private final SearchIndexService indexService;
 
-    public CreatorVideosController(SearchIndexService indexService) {
+    private final SearchRateLimiter rateLimiter;
+    private final ClientIpResolver clientIpResolver;
+
+    public CreatorVideosController(
+            SearchIndexService indexService, SearchRateLimiter rateLimiter, ClientIpResolver clientIpResolver) {
         this.indexService = indexService;
+        this.rateLimiter = rateLimiter;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @GetMapping
     @Operation(summary = "A creator's published videos, newest first")
     public CreatorVideoDtos.CreatorVideoListResponse videos(
-            @PathVariable UUID creatorId, @RequestParam(defaultValue = "0") @Min(0) @Max(1000) int page) {
+            @PathVariable UUID creatorId,
+            @RequestParam(defaultValue = "0") @Min(0) @Max(1000) int page,
+            HttpServletRequest request) {
+        rateLimiter.checkAllowed(clientIpResolver.resolve(request));
         // One extra document fetched, never returned: its presence is what tells
         // the caller there's a next page, the same trick VideoService.listMine
         // gets for free from Spring Data's Page.hasNext().

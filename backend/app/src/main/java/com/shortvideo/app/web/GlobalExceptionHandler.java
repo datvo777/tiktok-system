@@ -11,6 +11,7 @@ import com.shortvideo.playback.MediaRangeNotSatisfiableException;
 import com.shortvideo.playback.MediaStreamsExhaustedException;
 import com.shortvideo.publication.domain.PublicationExceptions;
 import com.shortvideo.report.domain.ReportExceptions;
+import com.shortvideo.search.domain.SearchRateLimitedException;
 import com.shortvideo.search.domain.SearchUnavailableException;
 import com.shortvideo.account.mfa.MfaExceptions;
 import com.shortvideo.shared.revocation.RevocationConflictException;
@@ -122,6 +123,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ProblemDetail searchUnavailable(SearchUnavailableException e) {
         // A dependency being down, not this service failing — 503 tells the client to retry.
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "Search unavailable", "Search is temporarily unavailable");
+    }
+
+    @ExceptionHandler(SearchRateLimitedException.class)
+    public ResponseEntity<ProblemDetail> searchRateLimited(SearchRateLimitedException e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(e.retryAfter().toSeconds()))
+                .body(problem(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "Too many requests",
+                        "Too many searches from this network. Try again shortly."));
     }
 
     @ExceptionHandler(UploadExceptions.TooManyOpenUploads.class)
