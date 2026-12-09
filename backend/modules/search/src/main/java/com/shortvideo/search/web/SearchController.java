@@ -1,5 +1,6 @@
 package com.shortvideo.search.web;
 
+import com.shortvideo.search.domain.RevokedHitFilter;
 import com.shortvideo.search.domain.SearchIndexService;
 import com.shortvideo.search.domain.SearchRateLimiter;
 import com.shortvideo.shared.security.ClientIpResolver;
@@ -27,12 +28,17 @@ public class SearchController {
 
     private final SearchIndexService indexService;
 
+    private final RevokedHitFilter revoked;
     private final SearchRateLimiter rateLimiter;
     private final ClientIpResolver clientIpResolver;
 
     public SearchController(
-            SearchIndexService indexService, SearchRateLimiter rateLimiter, ClientIpResolver clientIpResolver) {
+            SearchIndexService indexService,
+            RevokedHitFilter revoked,
+            SearchRateLimiter rateLimiter,
+            ClientIpResolver clientIpResolver) {
         this.indexService = indexService;
+        this.revoked = revoked;
         this.rateLimiter = rateLimiter;
         this.clientIpResolver = clientIpResolver;
     }
@@ -52,7 +58,10 @@ public class SearchController {
         // query; it is dropped before the page is returned.
         var raw = indexService.search(q, page * limit, limit + 1);
         boolean hasMore = raw.size() > limit;
-        var hits = (hasMore ? raw.subList(0, limit) : raw).stream().map(SearchDtos.SearchHit::from).toList();
+        // Filtered after paging, so a page with a revoked video in it comes back short.
+        var hits = revoked.withoutRevoked(hasMore ? raw.subList(0, limit) : raw).stream()
+                .map(SearchDtos.SearchHit::from)
+                .toList();
         return new SearchDtos.SearchResponse(q, page, hits, hasMore);
     }
 }

@@ -1,5 +1,6 @@
 package com.shortvideo.search.web;
 
+import com.shortvideo.search.domain.RevokedHitFilter;
 import com.shortvideo.search.domain.SearchIndexService;
 import com.shortvideo.search.domain.SearchRateLimiter;
 import com.shortvideo.shared.security.ClientIpResolver;
@@ -28,12 +29,17 @@ public class CreatorVideosController {
 
     private final SearchIndexService indexService;
 
+    private final RevokedHitFilter revoked;
     private final SearchRateLimiter rateLimiter;
     private final ClientIpResolver clientIpResolver;
 
     public CreatorVideosController(
-            SearchIndexService indexService, SearchRateLimiter rateLimiter, ClientIpResolver clientIpResolver) {
+            SearchIndexService indexService,
+            RevokedHitFilter revoked,
+            SearchRateLimiter rateLimiter,
+            ClientIpResolver clientIpResolver) {
         this.indexService = indexService;
+        this.revoked = revoked;
         this.rateLimiter = rateLimiter;
         this.clientIpResolver = clientIpResolver;
     }
@@ -45,16 +51,18 @@ public class CreatorVideosController {
             @RequestParam(defaultValue = "0") @Min(0) @Max(1000) int page,
             HttpServletRequest request) {
         rateLimiter.checkAllowed(clientIpResolver.resolve(request));
+        if (revoked.isCreatorRevoked(creatorId.toString())) {
+            return new CreatorVideoDtos.CreatorVideoListResponse(page, List.of(), false);
+        }
         // One extra document fetched, never returned: its presence is what tells
         // the caller there's a next page, the same trick VideoService.listMine
         // gets for free from Spring Data's Page.hasNext().
-        List<CreatorVideoDtos.CreatorVideoResponse> hits = indexService
-                .byCreator(creatorId.toString(), page * PAGE_SIZE, PAGE_SIZE + 1)
-                .stream()
-                .map(CreatorVideoDtos.CreatorVideoResponse::from)
-                .toList();
-        boolean hasMore = hits.size() > PAGE_SIZE;
-        List<CreatorVideoDtos.CreatorVideoResponse> items = hasMore ? hits.subList(0, PAGE_SIZE) : hits;
+        var raw = indexService.byCreator(creatorId.toString(), page * PAGE_SIZE, PAGE_SIZE + 1);
+        boolean hasMore = raw.size() > PAGE_SIZE;
+        List<CreatorVideoDtos.CreatorVideoResponse> items =
+                revoked.withoutRevoked(hasMore ? raw.subList(0, PAGE_SIZE) : raw).stream()
+                        .map(CreatorVideoDtos.CreatorVideoResponse::from)
+                        .toList();
         return new CreatorVideoDtos.CreatorVideoListResponse(page, items, hasMore);
     }
 }
