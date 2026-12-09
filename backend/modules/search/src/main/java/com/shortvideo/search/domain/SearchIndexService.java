@@ -1,5 +1,6 @@
 package com.shortvideo.search.domain;
 
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,7 +11,11 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 /**
  * Talks to OpenSearch's REST API directly (brief section 19, Milestone 7).
@@ -32,6 +37,8 @@ public class SearchIndexService {
     private static final Logger log = LoggerFactory.getLogger(SearchIndexService.class);
     private static final String INDEX = "videos";
     private static final String INDEX_TEMPLATE = "videos-template";
+    /** OpenSearch's default {@code index.max_result_window}: a query reaching past it is refused. */
+    private static final int MAX_RESULT_WINDOW = 10_000;
 
     private final RestClient client;
     /** Set once the index is known to exist, so the lazy retry stops probing. */
@@ -156,13 +163,6 @@ public class SearchIndexService {
      * clause, not concatenated into a query string, so there is no query-DSL
      * injection here.
      *
-     * <p>A search-side outage answers 503 rather than 500: it is a dependency being
-     * unavailable, not this service failing, and the distinction is what tells a
-     * client to retry. The response shape is also navigated defensively — an
-     * unexpected body should produce no results, not a {@code NullPointerException}
-     * rendered as an internal error.
-     */
-    /**
      * @param from offset into the result set. Offset paging rather than a cursor
      *     here, deliberately: relevance ordering is not a stable sort key, so
      *     there is nothing to seek from — and unlike a comment thread, a search
@@ -173,8 +173,8 @@ public class SearchIndexService {
         // the index holds, so searching "@dat" has to match the same document as
         // "dat".
         String normalised = query.startsWith("@") ? query.substring(1) : query;
-        return runQuery(Map.of(
-                "query", Map.of(
+        return runQuery(
+                Map.of(
                         "multi_match", Map.of(
                                 "query", normalised,
                                 // Handles are boosted: someone typing a username is
@@ -182,8 +182,9 @@ public class SearchIndexService {
                                 // description happens to contain the word.
                                 "fields", List.of(
                                         "creatorHandle^3", "creatorDisplayName^2", "title", "description"))),
-                "from", from,
-                "size", size));
+                null,
+                from,
+                size);
     }
 
     /**
@@ -192,22 +193,37 @@ public class SearchIndexService {
      * {@link #search} -- no separate eligibility check is needed here.
      */
     public List<Map<String, Object>> byCreator(String creatorId, int from, int size) {
-        return runQuery(Map.of(
-                "query", Map.of("term", Map.of("creatorId", creatorId)),
-                "sort", List.of(Map.of("publishedAt", "desc")),
-                "from", from,
-                "size", size));
+        return runQuery(
+                Map.of("term", Map.of("creatorId", creatorId)),
+                List.of(Map.of("publishedAt", "desc")),
+                from,
+                size);
     }
 
     /**
      * A search-side outage answers 503 rather than 500: it is a dependency being
      * unavailable, not this service failing, and the distinction is what tells a
-     * client to retry. The response shape is also navigated defensively — an
-     * unexpected body should produce no results, not a {@code NullPointerException}
-     * rendered as an internal error.
+     * client to retry. A query OpenSearch refuses as wrong is not an outage and is
+     * left to surface as a 500, since sending it again cannot succeed. The response
+     * shape is also navigated defensively — an unexpected body should produce no
+     * results, not a {@code NullPointerException} rendered as an internal error.
+     *
+     * <p>Nothing past {@link #MAX_RESULT_WINDOW} is asked for: a page reaching over
+     * it is cut short, and one starting beyond it is empty.
      */
     @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> runQuery(Map<String, Object> body) {
+    private List<Map<String, Object>> runQuery(Map<String, Object> query, List<?> sort, int from, int size) {
+        if (from >= MAX_RESULT_WINDOW) {
+            return List.of();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("query", query);
+        if (sort != null) {
+            body.put("sort", sort);
+        }
+        body.put("from", from);
+        body.put("size", Math.min(size, MAX_RESULT_WINDOW - from));
+
         tryEnsureIndex();
         Map<String, Object> response;
         try {
@@ -216,9 +232,17 @@ public class SearchIndexService {
                     .body(body)
                     .retrieve()
                     .body(Map.class);
-        } catch (RuntimeException e) {
-            log.warn("OpenSearch query failed: {}", e.getMessage());
-            throw new SearchUnavailableException("Search is temporarily unavailable", e);
+        } catch (HttpClientErrorException.NotFound e) {
+            indexReady = false; // the index is gone; prepare it again
+            throw unavailable(e);
+        } catch (ResourceAccessException | HttpServerErrorException | HttpClientErrorException.TooManyRequests e) {
+            throw unavailable(e);
+        } catch (RestClientException e) {
+            // A connection that drops or times out part-way through the response body.
+            if (e.getCause() instanceof IOException) {
+                throw unavailable(e);
+            }
+            throw e;
         }
         if (!(response instanceof Map) || !(response.get("hits") instanceof Map<?, ?> hitsOuter)) {
             return List.of();
@@ -232,6 +256,11 @@ public class SearchIndexService {
                 .filter(Map.class::isInstance)
                 .map(source -> (Map<String, Object>) source)
                 .toList();
+    }
+
+    private static SearchUnavailableException unavailable(RestClientException e) {
+        log.warn("OpenSearch query failed: {}", e.getMessage());
+        return new SearchUnavailableException("Search is temporarily unavailable", e);
     }
 
     private void write(String method, String videoId, long version, Map<String, Object> doc) {

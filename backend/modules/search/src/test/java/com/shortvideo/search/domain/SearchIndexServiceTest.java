@@ -7,14 +7,19 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import java.io.IOException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 class SearchIndexServiceTest {
@@ -133,6 +138,69 @@ class SearchIndexServiceTest {
                 .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
         service.indexVideo("v1", "c1", "Dat", "dat", "t", "d", "2026-01-01T00:00:00Z", 1L);
+
+        server.verify();
+    }
+
+    private void expectIndexReady() {
+        expectTemplateInstalled();
+        expectIndexCreatedEmpty();
+    }
+
+    @Test
+    void aPageReachingOverTheResultWindowIsCutShort() {
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andExpect(jsonPath("$.from").value(9980))
+                .andExpect(jsonPath("$.size").value(20))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        service.search("dat", 9980, 21);
+
+        server.verify();
+    }
+
+    @Test
+    void aPageStartingPastTheResultWindowIsEmptyWithoutAsking() {
+        assertThat(service.search("dat", 10_000, 21)).isEmpty();
+        assertThat(service.byCreator("c1", 20_000, 21)).isEmpty();
+
+        server.verify();
+    }
+
+    @Test
+    void aQueryRefusedAsWrongIsNotReportedAsAnOutage() {
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search")).andRespond(withBadRequest());
+
+        assertThatThrownBy(() -> service.search("dat", 0, 21))
+                .isInstanceOf(HttpClientErrorException.BadRequest.class);
+    }
+
+    @Test
+    void anOverloadedOrUnreachableClusterIsReportedAsAnOutage() {
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withException(new IOException("connection refused")));
+
+        assertThatThrownBy(() -> service.search("dat", 0, 21)).isInstanceOf(SearchUnavailableException.class);
+        assertThatThrownBy(() -> service.search("dat", 0, 21)).isInstanceOf(SearchUnavailableException.class);
+
+        server.verify();
+    }
+
+    @Test
+    void aMissingIndexIsReportedAsAnOutageAndPreparedAgain() {
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> service.search("dat", 0, 21)).isInstanceOf(SearchUnavailableException.class);
+        service.search("dat", 0, 21);
 
         server.verify();
     }

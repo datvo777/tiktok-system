@@ -485,6 +485,14 @@ class AuthorizationIT extends AbstractDatabaseIT {
     }
 
     @Test
+    void aSearchQueryOver128CharactersIs400() {
+        String token = registerAndLogin();
+
+        assertThat(getStatus("/api/v1/search?q=" + "a".repeat(129), token)).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(getStatus("/api/v1/search?q=" + "a".repeat(128), token)).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
     void aNegativeFeedPageIs400() {
         String token = registerAndLogin();
         assertThat(getStatus("/api/v1/feed?page=-1", token)).isEqualTo(HttpStatus.BAD_REQUEST);

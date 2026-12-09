@@ -3,6 +3,7 @@ package com.shortvideo.search.web;
 import com.shortvideo.search.domain.SearchIndexService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.util.List;
 import java.util.UUID;
@@ -31,7 +32,7 @@ public class CreatorVideosController {
     @GetMapping
     @Operation(summary = "A creator's published videos, newest first")
     public CreatorVideoDtos.CreatorVideoListResponse videos(
-            @PathVariable UUID creatorId, @RequestParam(defaultValue = "0") @Min(0) int page) {
+            @PathVariable UUID creatorId, @RequestParam(defaultValue = "0") @Min(0) @Max(1000) int page) {
         // One extra document fetched, never returned: its presence is what tells
         // the caller there's a next page, the same trick VideoService.listMine
         // gets for free from Spring Data's Page.hasNext().
