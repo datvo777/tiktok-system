@@ -9,6 +9,10 @@ import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.events.Topics;
 import com.shortvideo.shared.inbox.InboxGuard;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +41,7 @@ class VideoSearchListener {
     private final EligibilityDirectory eligibilityDirectory;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transaction;
+    private final Timer indexingLag;
 
     VideoSearchListener(
             InboxGuard inbox,
@@ -44,13 +49,18 @@ class VideoSearchListener {
             AccountDirectory accountDirectory,
             EligibilityDirectory eligibilityDirectory,
             ObjectMapper objectMapper,
-            TransactionTemplate transaction) {
+            TransactionTemplate transaction,
+            MeterRegistry meters) {
         this.inbox = inbox;
         this.indexService = indexService;
         this.accountDirectory = accountDirectory;
         this.eligibilityDirectory = eligibilityDirectory;
         this.objectMapper = objectMapper;
         this.transaction = transaction;
+        this.indexingLag = Timer.builder("shortvideo.search.indexing.lag")
+                .description("From a video being published to its document being written to the index")
+                .publishPercentileHistogram()
+                .register(meters);
     }
 
     /**
@@ -91,6 +101,7 @@ class VideoSearchListener {
                         description,
                         envelope.occurredAt().toString(),
                         envelope.aggregateVersion());
+                indexingLag.record(Duration.between(envelope.occurredAt(), Instant.now()));
             } else if (eventType.startsWith(PUBLICATION_EVENT_PREFIX)) {
                 // Allowlist, not blocklist: PUBLISHED is the only publication state that stays
                 // searchable, so every other one -- and any state added later -- leaves the index

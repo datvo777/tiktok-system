@@ -1,5 +1,6 @@
 package com.shortvideo.search.domain;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -17,6 +18,7 @@ import com.shortvideo.shared.events.AggregateTypes;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.inbox.InboxGuard;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -32,9 +34,10 @@ class VideoSearchListenerTest {
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules()
             .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final VideoSearchListener listener = new VideoSearchListener(
             inbox, index, mock(AccountDirectory.class), mock(EligibilityDirectory.class), mapper,
-            new TransactionTemplate(transactionManager));
+            new TransactionTemplate(transactionManager), meters);
 
     private String removed(Long aggregateVersion) throws Exception {
         return event(EventTypes.VIDEO_PUBLICATION_REMOVED, aggregateVersion);
@@ -53,6 +56,25 @@ class VideoSearchListenerTest {
 
         verify(index).removeVideo("v1", 8L);
         verify(inbox).claim(any(), any());
+    }
+
+    @Test
+    void aPublishedVideoRecordsHowLongItTookToReachTheIndex() throws Exception {
+        listener.onVideoEvent(event(EventTypes.VIDEO_PUBLICATION_PUBLISHED, 1L));
+
+        assertThat(meters.timer("shortvideo.search.indexing.lag").count()).isEqualTo(1);
+    }
+
+    @Test
+    void aRemovalAndAFailedWriteRecordNoLag() throws Exception {
+        listener.onVideoEvent(removed(2L));
+        doThrow(new IllegalStateException("search is down"))
+                .when(index)
+                .indexVideo(any(), any(), any(), any(), any(), any(), any(), anyLong());
+        assertThatThrownBy(() -> listener.onVideoEvent(event(EventTypes.VIDEO_PUBLICATION_PUBLISHED, 3L)))
+                .isInstanceOf(RuntimeException.class);
+
+        assertThat(meters.timer("shortvideo.search.indexing.lag").count()).isZero();
     }
 
     @Test
