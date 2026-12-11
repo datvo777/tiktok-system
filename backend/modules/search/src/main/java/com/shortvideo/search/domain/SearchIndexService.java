@@ -186,10 +186,14 @@ public class SearchIndexService {
      * clause, not concatenated into a query string, so there is no query-DSL
      * injection here.
      *
+     * <p>Ordered by relevance, then newest, then video id. Without the last two, hits
+     * with equal scores could swap places between two requests, so offset paging would
+     * repeat some results and skip others; the video id makes the order total.
+     *
      * @param from offset into the result set. Offset paging rather than a cursor
-     *     here, deliberately: relevance ordering is not a stable sort key, so
-     *     there is nothing to seek from — and unlike a comment thread, a search
-     *     result set is re-issued from the top whenever the term changes.
+     *     here, deliberately: a relevance score is not a key to seek from, and unlike
+     *     a comment thread, a search result set is re-issued from the top whenever
+     *     the term changes.
      */
     public List<Map<String, Object>> search(String query, int from, int size) {
         // A leading @ is how people write a handle; it is not part of the token
@@ -211,7 +215,7 @@ public class SearchIndexService {
                                         "creatorDisplayName^4", "creatorDisplayName.folded^2",
                                         "title^2", "title.folded",
                                         "description^2", "description.folded"))),
-                null,
+                List.of(Map.of("_score", "desc"), Map.of("publishedAt", "desc"), Map.of("videoId", "asc")),
                 from,
                 size);
     }
@@ -224,7 +228,7 @@ public class SearchIndexService {
     public List<Map<String, Object>> byCreator(String creatorId, int from, int size) {
         return runQuery(
                 Map.of("term", Map.of("creatorId", creatorId)),
-                List.of(Map.of("publishedAt", "desc")),
+                List.of(Map.of("publishedAt", "desc"), Map.of("videoId", "asc")),
                 from,
                 size);
     }

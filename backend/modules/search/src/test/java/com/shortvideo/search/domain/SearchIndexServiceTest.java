@@ -165,6 +165,20 @@ class SearchIndexServiceTest {
     }
 
     @Test
+    void equalScoresAreOrderedNewestFirstThenByIdSoPagesDoNotOverlap() {
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andExpect(jsonPath("$.sort[0]._score").value("desc"))
+                .andExpect(jsonPath("$.sort[1].publishedAt").value("desc"))
+                .andExpect(jsonPath("$.sort[2].videoId").value("asc"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        service.search("dat", 20, 21);
+
+        server.verify();
+    }
+
+    @Test
     void aPageReachingOverTheResultWindowIsCutShort() {
         expectIndexReady();
         server.expect(requestTo(BASE + "/videos/_search"))
