@@ -7,6 +7,12 @@ public final class EventTypes {
     public static final String ACCOUNT_SUSPENDED = "account.suspended";
     public static final String ACCOUNT_REINSTATED = "account.reinstated";
 
+    /**
+     * Display name or handle changed. Search denormalises both into every video document, so
+     * without this event a rename would leave a creator's old videos listed under the old name.
+     */
+    public static final String ACCOUNT_PROFILE_CHANGED = "account.profile.changed";
+
     // Milestone 2+
     public static final String VIDEO_UPLOAD_COMPLETED = "video.upload.completed";
     public static final String VIDEO_PROCESSING_READY = "video.processing.ready";

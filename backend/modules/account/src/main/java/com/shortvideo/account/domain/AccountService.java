@@ -275,12 +275,16 @@ public class AccountService implements AccountDirectory {
         if (!account.changeHandle(handle)) {
             return toView(account);
         }
+        AccountEntity saved;
         try {
-            return toView(repository.saveAndFlush(account));
+            saved = repository.saveAndFlush(account);
         } catch (DataIntegrityViolationException lostRace) {
             // Someone else took it between the check above and this flush.
             throw new AccountExceptions.InvalidHandle("That username is taken");
         }
+        // Outside the try: a failure writing the event is not a taken username.
+        appendProfileEvent(saved);
+        return toView(saved);
     }
 
     /** Whether a handle is well-formed and free, for a live check while typing. */
@@ -315,7 +319,9 @@ public class AccountService implements AccountDirectory {
      *
      * <p>The display name is denormalised into the search index and into comment
      * payloads, so a rename is eventually consistent there: the account row is
-     * authoritative and those catch up.
+     * authoritative and {@link EventTypes#ACCOUNT_PROFILE_CHANGED} is what lets the
+     * search index catch up. A bio-only change emits it too; consumers re-read
+     * current state, so the extra event is harmless.
      */
     @Transactional
     public AccountView updateProfile(String accountId, String displayName, String bio) {
@@ -329,7 +335,9 @@ public class AccountService implements AccountDirectory {
         if (!account.updateProfile(trimmedName, bio)) {
             return toView(account);
         }
-        return toView(repository.saveAndFlush(account));
+        AccountEntity saved = repository.saveAndFlush(account);
+        appendProfileEvent(saved);
+        return toView(saved);
     }
 
     /**
@@ -488,6 +496,28 @@ public class AccountService implements AccountDirectory {
         outboxWriter.append(new EventEnvelope<>(
                 UUID.randomUUID(),
                 eventType,
+                1,
+                AggregateTypes.ACCOUNT,
+                account.getAccountId().toString(),
+                account.getAggregateVersion(),
+                Instant.now(),
+                PRODUCER,
+                MODULE,
+                MDC.get("correlationId"),
+                null,
+                payload));
+    }
+
+    private void appendProfileEvent(AccountEntity account) {
+        var payload = new AccountEvents.AccountProfileChanged(
+                account.getAccountId().toString(),
+                account.getDisplayName(),
+                account.getHandle(),
+                account.getAggregateVersion());
+
+        outboxWriter.append(new EventEnvelope<>(
+                UUID.randomUUID(),
+                EventTypes.ACCOUNT_PROFILE_CHANGED,
                 1,
                 AggregateTypes.ACCOUNT,
                 account.getAccountId().toString(),
