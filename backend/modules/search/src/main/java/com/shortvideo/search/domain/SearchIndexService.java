@@ -10,6 +10,7 @@ import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatusCode;
@@ -45,19 +46,31 @@ public class SearchIndexService {
     private static final Duration ENSURE_RETRY_INTERVAL = Duration.ofSeconds(30);
 
     private final RestClient client;
+    private final int replicas;
     private final LongSupplier nanoTime;
     /** Set once the index is known to exist, so the lazy retry stops probing. */
     private volatile boolean indexReady;
     /** When the index was last prepared, successfully or not; null before the first attempt. */
     private volatile Long lastEnsureAttempt;
 
+    /**
+     * @param replicas copies of each shard. A single-node cluster has nowhere to put a replica,
+     *     so the index would sit at yellow health for good; local setups pass 0. Applies when
+     *     the index is created, not to one that already exists.
+     */
     @Autowired
-    public SearchIndexService(RestClient openSearchClient) {
-        this(openSearchClient, System::nanoTime);
+    public SearchIndexService(
+            RestClient openSearchClient, @Value("${shortvideo.opensearch.replicas:1}") int replicas) {
+        this(openSearchClient, replicas, System::nanoTime);
     }
 
     SearchIndexService(RestClient openSearchClient, LongSupplier nanoTime) {
+        this(openSearchClient, 1, nanoTime);
+    }
+
+    SearchIndexService(RestClient openSearchClient, int replicas, LongSupplier nanoTime) {
         this.client = openSearchClient;
+        this.replicas = replicas;
         this.nanoTime = nanoTime;
     }
 
@@ -109,10 +122,12 @@ public class SearchIndexService {
         Map<String, Object> template = Map.of(
                 "index_patterns", List.of(INDEX),
                 "template", Map.of(
-                        "settings", Map.of("analysis", Map.of("analyzer", Map.of("folded", Map.of(
-                                "type", "custom",
-                                "tokenizer", "standard",
-                                "filter", List.of("lowercase", "asciifolding"))))),
+                        "settings", Map.of(
+                                "number_of_replicas", replicas,
+                                "analysis", Map.of("analyzer", Map.of("folded", Map.of(
+                                        "type", "custom",
+                                        "tokenizer", "standard",
+                                        "filter", List.of("lowercase", "asciifolding"))))),
                         "mappings", Map.of(
                                 "properties", Map.of(
                                         "videoId", Map.of("type", "keyword"),

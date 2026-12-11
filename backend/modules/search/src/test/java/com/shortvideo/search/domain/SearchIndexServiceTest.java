@@ -43,6 +43,7 @@ class SearchIndexServiceTest {
         server.expect(requestTo(BASE + "/_index_template/videos-template"))
                 .andExpect(method(HttpMethod.PUT))
                 .andExpect(jsonPath("$.index_patterns[0]").value("videos"))
+                .andExpect(jsonPath("$.template.settings.number_of_replicas").value(1))
                 .andExpect(jsonPath("$.template.mappings.properties.creatorHandle.type").value("keyword"))
                 .andExpect(jsonPath("$.template.mappings.properties.creatorId.type").value("keyword"))
                 .andExpect(jsonPath("$.template.settings.analysis.analyzer.folded.filter[1]").value("asciifolding"))
@@ -174,6 +175,23 @@ class SearchIndexServiceTest {
                 .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
 
         service.search("dat", 20, 21);
+
+        server.verify();
+    }
+
+    @Test
+    void theReplicaCountComesFromConfiguration() {
+        RestClient.Builder builder = RestClient.builder().baseUrl(BASE);
+        server = MockRestServiceServer.bindTo(builder).build();
+        service = new SearchIndexService(builder.build(), 0, nanoTime::get);
+        server.expect(requestTo(BASE + "/_index_template/videos-template"))
+                .andExpect(jsonPath("$.template.settings.number_of_replicas").value(0))
+                .andRespond(withSuccess("{\"acknowledged\":true}", MediaType.APPLICATION_JSON));
+        expectIndexCreatedEmpty();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        service.search("dat", 0, 21);
 
         server.verify();
     }

@@ -205,6 +205,9 @@ shortvideo:
     # The JDK client has no timeouts of its own; a hung OpenSearch must fail fast (503 / redelivery).
     connect-timeout: 2s
     read-timeout: 5s
+    # Applies when the index is created. The dev stack is one node, which has no place for a
+    # replica (the index would stay yellow); set OPENSEARCH_REPLICAS=1 or more on a real cluster.
+    replicas: ${OPENSEARCH_REPLICAS:0}
 
 management:
   endpoints:
