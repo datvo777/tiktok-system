@@ -3,6 +3,7 @@ package com.shortvideo.search.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -194,6 +195,91 @@ class SearchIndexServiceTest {
         service.search("dat", 0, 21);
 
         server.verify();
+    }
+
+    private static String hit(String id, int version, String name, String handle) {
+        return "{\"_id\":\"" + id + "\",\"_version\":" + version + ",\"sort\":[\"" + id + "\"],\"_source\":"
+                + "{\"videoId\":\"" + id + "\",\"creatorId\":\"c1\",\"creatorDisplayName\":\"" + name
+                + "\",\"creatorHandle\":\"" + handle + "\",\"title\":\"t\"}}";
+    }
+
+    @Test
+    void aRenameRewritesTheCreatorsDocumentsAtTheirOwnVersionAndSkipsUpToDateOnes() {
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andExpect(jsonPath("$.query.term.creatorId").value("c1"))
+                .andExpect(jsonPath("$.version").value(true))
+                .andExpect(jsonPath("$.sort[0].videoId").value("asc"))
+                .andRespond(withSuccess("{\"hits\":{\"hits\":[" + hit("v1", 7, "Old", "old") + ","
+                        + hit("v2", 9, "New", "new") + "]}}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/videos/_bulk"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Content-Type", "application/x-ndjson"))
+                .andExpect(content().string(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("\"_id\":\"v1\""),
+                        org.hamcrest.Matchers.containsString("\"version\":7"),
+                        org.hamcrest.Matchers.containsString("\"version_type\":\"external_gte\""),
+                        org.hamcrest.Matchers.containsString("\"creatorDisplayName\":\"New\""),
+                        org.hamcrest.Matchers.containsString("\"creatorHandle\":\"new\""),
+                        org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("\"_id\":\"v2\"")))))
+                .andRespond(withSuccess("{\"errors\":false,\"items\":[]}", MediaType.APPLICATION_JSON));
+
+        service.updateCreator("c1", "New", "new");
+
+        server.verify();
+    }
+
+    @Test
+    void aRewriteLosingToANewerVersionIsNotAFailureButAnyOtherRefusalIs() {
+        expectIndexReady();
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withSuccess("{\"hits\":{\"hits\":[" + hit("v1", 7, "Old", "old") + "]}}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/videos/_bulk"))
+                .andRespond(withSuccess("{\"errors\":true,\"items\":[{\"index\":{\"_id\":\"v1\",\"status\":409}}]}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andRespond(withSuccess("{\"hits\":{\"hits\":[" + hit("v1", 7, "Old", "old") + "]}}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/videos/_bulk"))
+                .andRespond(withSuccess("{\"errors\":true,\"items\":[{\"index\":{\"_id\":\"v1\",\"status\":503}}]}",
+                        MediaType.APPLICATION_JSON));
+
+        service.updateCreator("c1", "New", "new");
+        assertThatThrownBy(() -> service.updateCreator("c1", "New", "new"))
+                .isInstanceOf(SearchUnavailableException.class);
+
+        server.verify();
+    }
+
+    @Test
+    void aCreatorWithMoreDocumentsThanOnePageIsRewrittenPageByPage() {
+        expectIndexReady();
+        StringBuilder full = new StringBuilder("{\"hits\":{\"hits\":[");
+        for (int i = 0; i < 200; i++) {
+            full.append(i == 0 ? "" : ",").append(hit(String.format("v%03d", i), 1, "Old", "old"));
+        }
+        full.append("]}}");
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andExpect(jsonPath("$.search_after").doesNotExist())
+                .andRespond(withSuccess(full.toString(), MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/videos/_bulk"))
+                .andRespond(withSuccess("{\"errors\":false}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/videos/_search"))
+                .andExpect(jsonPath("$.search_after[0]").value("v199"))
+                .andRespond(withSuccess(EMPTY_HITS, MediaType.APPLICATION_JSON));
+
+        service.updateCreator("c1", "New", "new");
+
+        server.verify();
+    }
+
+    @Test
+    void aRewriteIsRefusedWhileTheIndexIsNotReady() {
+        server.expect(requestTo(BASE + "/_index_template/videos-template")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> service.updateCreator("c1", "New", "new"))
+                .isInstanceOf(SearchUnavailableException.class);
     }
 
     @Test

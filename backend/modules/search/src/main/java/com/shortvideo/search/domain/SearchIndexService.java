@@ -1,5 +1,7 @@
 package com.shortvideo.search.domain;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -14,6 +16,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
@@ -44,6 +47,10 @@ public class SearchIndexService {
     /** OpenSearch's default {@code index.max_result_window}: a query reaching past it is refused. */
     private static final int MAX_RESULT_WINDOW = 10_000;
     private static final Duration ENSURE_RETRY_INTERVAL = Duration.ofSeconds(30);
+    /** Documents rewritten per round trip when a creator's name or handle changes. */
+    private static final int CREATOR_REWRITE_PAGE = 200;
+    private static final MediaType NDJSON = MediaType.parseMediaType("application/x-ndjson");
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final RestClient client;
     private final int replicas;
@@ -246,6 +253,122 @@ public class SearchIndexService {
                 List.of(Map.of("publishedAt", "desc"), Map.of("videoId", "asc")),
                 from,
                 size);
+    }
+
+    /**
+     * Brings the creator name and handle stored on each of a creator's documents in line with
+     * the account. The index holds both as of publish time, so a rename would otherwise leave
+     * the old name (and no way to find the video by the new handle).
+     *
+     * <p>Each document is rewritten with {@code version_type=external_gte} at the version it
+     * was read at, not through {@code _update_by_query}: that one writes with OpenSearch's
+     * own versioning and would bump {@code _version} past the publication aggregate's, after
+     * which the video's next real event (a removal, say) would be refused as stale. Here the
+     * version is unchanged, and a document a newer event has meanwhile replaced answers 409
+     * and is left alone -- that write already carried the current name.
+     *
+     * <p>Throws when the cluster cannot be reached or refuses a rewrite, so the caller's
+     * event is redelivered; rewriting a document already up to date is skipped.
+     */
+    @SuppressWarnings("unchecked")
+    public void updateCreator(String creatorId, String displayName, String handle) {
+        if (!tryEnsureIndex()) {
+            throw new SearchUnavailableException("OpenSearch index '" + INDEX + "' is not ready", null);
+        }
+        String newHandle = handle == null ? "" : handle;
+        List<Object> after = null;
+        while (true) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("query", Map.of("term", Map.of("creatorId", creatorId)));
+            body.put("sort", List.of(Map.of("videoId", "asc")));
+            body.put("version", true);
+            body.put("size", CREATOR_REWRITE_PAGE);
+            if (after != null) {
+                body.put("search_after", after);
+            }
+            Map<String, Object> response = exchangeJson(() -> client.post()
+                    .uri("/{index}/_search", INDEX)
+                    .body(body)
+                    .retrieve()
+                    .body(Map.class));
+            if (response == null
+                    || !(response.get("hits") instanceof Map<?, ?> outer)
+                    || !(outer.get("hits") instanceof List<?> hits)
+                    || hits.isEmpty()) {
+                return;
+            }
+            StringBuilder bulk = new StringBuilder();
+            for (Object o : hits) {
+                if (!(o instanceof Map<?, ?> hit) || !(hit.get("_source") instanceof Map<?, ?> src)) {
+                    continue;
+                }
+                if (displayName.equals(src.get("creatorDisplayName")) && newHandle.equals(src.get("creatorHandle"))) {
+                    continue;
+                }
+                Map<String, Object> doc = new LinkedHashMap<>((Map<String, Object>) src);
+                doc.put("creatorDisplayName", displayName);
+                doc.put("creatorHandle", newHandle);
+                Map<String, Object> action = Map.of("index", Map.of(
+                        "_id", hit.get("_id"),
+                        "version", hit.get("_version"),
+                        "version_type", "external_gte"));
+                try {
+                    bulk.append(JSON.writeValueAsString(action)).append('\n')
+                            .append(JSON.writeValueAsString(doc)).append('\n');
+                } catch (JsonProcessingException e) {
+                    throw new IllegalStateException("Could not serialise search document", e);
+                }
+            }
+            if (!bulk.isEmpty()) {
+                writeBulk(bulk.toString());
+            }
+            if (hits.size() < CREATOR_REWRITE_PAGE
+                    || !(hits.get(hits.size() - 1) instanceof Map<?, ?> last)
+                    || !(last.get("sort") instanceof List<?> sort)) {
+                return;
+            }
+            after = (List<Object>) sort;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void writeBulk(String ndjson) {
+        Map<String, Object> result = exchangeJson(() -> client.post()
+                .uri("/{index}/_bulk", INDEX)
+                .contentType(NDJSON)
+                .body(ndjson)
+                .retrieve()
+                .body(Map.class));
+        if (result == null || !Boolean.TRUE.equals(result.get("errors"))) {
+            return;
+        }
+        // 409 is a newer version having won, which is the outcome we want. Anything else is
+        // a failure to rewrite, and the event has to come back round.
+        if (result.get("items") instanceof List<?> items) {
+            for (Object item : items) {
+                if (item instanceof Map<?, ?> m && m.get("index") instanceof Map<?, ?> r
+                        && r.get("status") instanceof Number status
+                        && status.intValue() >= 300
+                        && status.intValue() != 409) {
+                    throw new SearchUnavailableException(
+                            "OpenSearch refused to rewrite " + r.get("_id") + " (status " + status + ")", null);
+                }
+            }
+        }
+    }
+
+    /** Maps a transport failure to {@link SearchUnavailableException}; other errors surface as they are. */
+    private <T> T exchangeJson(java.util.function.Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (ResourceAccessException | HttpServerErrorException | HttpClientErrorException.TooManyRequests e) {
+            throw unavailable(e);
+        } catch (RestClientException e) {
+            if (e.getCause() instanceof IOException) {
+                throw unavailable(e);
+            }
+            throw e;
+        }
     }
 
     /**
