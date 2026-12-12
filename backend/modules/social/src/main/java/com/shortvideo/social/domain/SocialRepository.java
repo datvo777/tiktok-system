@@ -190,6 +190,13 @@ class SocialRepository {
      * Recounts the given videos from the source tables and overwrites any stored total that
      * differs. A row touched after {@code ?} (the cutoff) is left alone: a delta may still be
      * in flight for it, and correcting now would count that delta twice.
+     *
+     * <p>{@code updated_at} only records deltas that have been applied, not likes or comments
+     * that have committed with their delta still on the way. So a video whose source rows
+     * changed after the cutoff is skipped too: a like, a comment, or a comment deleted since.
+     * The next sweep picks it up once it has been quiet. An unlike leaves no row behind, so one
+     * still in flight is not covered; the drift it can cause is one like, and the sweep after
+     * the delta lands removes it. The cutoff is bound four times (parameters 2 to 5).
      */
     private static final String RECONCILE_ENGAGEMENT = """
             UPDATE social.video_engagement e
@@ -204,6 +211,11 @@ class SocialRepository {
             WHERE e.video_id = s.video_id
               AND e.updated_at < ?
               AND (e.like_count <> s.likes OR e.comment_count <> s.comments)
+              AND NOT EXISTS (SELECT 1 FROM social.video_like l
+                              WHERE l.video_id = e.video_id AND l.created_at >= ?)
+              AND NOT EXISTS (SELECT 1 FROM social.comment c
+                              WHERE c.video_id = e.video_id
+                                AND (c.created_at >= ? OR c.deleted_at >= ?))
             """;
 
     private static final String FOLLOWED_AMONG = """
@@ -526,7 +538,8 @@ class SocialRepository {
             return 0;
         }
         UUID[] ids = videoIds.stream().map(UUID::fromString).toArray(UUID[]::new);
-        return jdbc.update(RECONCILE_ENGAGEMENT, ids, Timestamp.from(touchedBefore));
+        Timestamp cutoff = Timestamp.from(touchedBefore);
+        return jdbc.update(RECONCILE_ENGAGEMENT, ids, cutoff, cutoff, cutoff, cutoff);
     }
 
     Set<String> followedAmong(String followerId, Collection<String> creatorIds) {

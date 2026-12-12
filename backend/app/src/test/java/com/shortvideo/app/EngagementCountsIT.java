@@ -85,10 +85,10 @@ class EngagementCountsIT extends AbstractDatabaseIT {
         String justTouched = UUID.randomUUID().toString();
         String correct = UUID.randomUUID().toString();
         for (String video : List.of(drifted, justTouched, correct)) {
-            like(video);
-            like(video);
-            comment(video, false);
-            comment(video, true); // deleted: not part of the count
+            like(video, "1 hour");
+            like(video, "1 hour");
+            comment(video, false, "1 hour");
+            comment(video, true, "1 hour"); // deleted: not part of the count
         }
         // Stored totals: wrong and long untouched; wrong but touched a moment ago; right.
         stored(drifted, 7, 5, "1 hour");
@@ -101,6 +101,42 @@ class EngagementCountsIT extends AbstractDatabaseIT {
         assertThat(totals(drifted)).containsExactly(2L, 1L);
         assertThat(totals(justTouched)).containsExactly(7L, 5L);
         assertThat(totals(correct)).containsExactly(2L, 1L);
+    }
+
+    @Test
+    void aLikeWhoseDeltaIsStillInFlightIsNotCountedTwiceBySweepThenDelta() throws Exception {
+        String video = UUID.randomUUID().toString();
+        for (int i = 0; i < 10; i++) {
+            like(video, "1 hour");
+        }
+        stored(video, 10, 0, "1 hour");
+        // The 11th like has committed to the source table; its delta has not reached the consumer.
+        like(video, "5 seconds");
+
+        reconciler.reconcile(null, 100000, Duration.ofMinutes(10));
+        deliver(video, 1, 0);
+
+        assertThat(totals(video)).containsExactly(11L, 0L);
+    }
+
+    @Test
+    void aCommentAddedOrDeletedInsideTheQuietWindowIsLeftToItsDelta() throws Exception {
+        String added = UUID.randomUUID().toString();
+        String removed = UUID.randomUUID().toString();
+        comment(added, false, "1 hour");
+        stored(added, 0, 1, "1 hour");
+        comment(added, false, "5 seconds"); // in flight: +1
+        comment(removed, false, "1 hour");
+        comment(removed, false, "1 hour");
+        stored(removed, 0, 2, "1 hour");
+        softDelete(removed, "5 seconds"); // in flight: -1
+
+        reconciler.reconcile(null, 100000, Duration.ofMinutes(10));
+        deliver(added, 0, 1);
+        deliver(removed, 0, -1);
+
+        assertThat(totals(added)).containsExactly(0L, 2L);
+        assertThat(totals(removed)).containsExactly(0L, 1L);
     }
 
     private void deliver(String videoId, int likeDelta, int commentDelta) throws Exception {
@@ -140,21 +176,32 @@ class EngagementCountsIT extends AbstractDatabaseIT {
                 videoId);
     }
 
-    private void like(String videoId) {
+    private void like(String videoId, String age) {
         jdbc.update(
-                "INSERT INTO social.video_like (video_id, account_id, created_at) VALUES (?::uuid, ?::uuid, now())",
+                "INSERT INTO social.video_like (video_id, account_id, created_at)"
+                        + " VALUES (?::uuid, ?::uuid, now() - ?::interval)",
                 videoId,
-                UUID.randomUUID().toString());
+                UUID.randomUUID().toString(),
+                age);
     }
 
-    private void comment(String videoId, boolean deleted) {
+    private void comment(String videoId, boolean deleted, String age) {
         jdbc.update(
                 "INSERT INTO social.comment (comment_id, video_id, account_id, body, created_at, deleted_at)"
-                        + " VALUES (?::uuid, ?::uuid, ?::uuid, 'hi', now(), "
-                        + (deleted ? "now()" : "NULL")
+                        + " VALUES (?::uuid, ?::uuid, ?::uuid, 'hi', now() - ?::interval, "
+                        + (deleted ? "now() - ?::interval" : "NULL")
                         + ")",
-                UUID.randomUUID().toString(),
-                videoId,
-                UUID.randomUUID().toString());
+                deleted
+                        ? new Object[] {UUID.randomUUID().toString(), videoId, UUID.randomUUID().toString(), age, age}
+                        : new Object[] {UUID.randomUUID().toString(), videoId, UUID.randomUUID().toString(), age});
+    }
+
+    /** Marks one live comment of the video deleted {@code age} ago. */
+    private void softDelete(String videoId, String age) {
+        jdbc.update(
+                "UPDATE social.comment SET deleted_at = now() - ?::interval WHERE comment_id ="
+                        + " (SELECT comment_id FROM social.comment WHERE video_id = ?::uuid AND deleted_at IS NULL LIMIT 1)",
+                age,
+                videoId);
     }
 }
