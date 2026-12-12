@@ -56,7 +56,8 @@ services:
         "--maxmemory-policy", "noeviction",
       ]
     ports:
-      - "6379:6379"
+      # Loopback only: no password, and Redis can be told to write files via CONFIG.
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -79,7 +80,7 @@ services:
         "--maxmemory-policy", "allkeys-lru",
       ]
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -265,7 +266,9 @@ services:
         soft: -1
         hard: -1
     ports:
-      - "9200:9200"
+      # Loopback only: with the security plugin off, REST on every interface would let anyone on
+      # the same network read, write and delete every index.
+      - "127.0.0.1:9200:9200"
     volumes:
       - opensearch-data:/usr/share/opensearch/data
     healthcheck:
