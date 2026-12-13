@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.account.api.AccountState;
 import com.shortvideo.account.api.AccountView;
+import com.shortvideo.eligibility.api.AccountEligibilityView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
 import com.shortvideo.shared.events.EventEnvelope;
@@ -105,6 +106,8 @@ class SocialServiceTest {
 
         when(eligibilityDirectory.findVideoEligibility(videoId))
                 .thenReturn(Optional.of(eligibleVideo(videoId, creatorId)));
+        when(eligibilityDirectory.findAccountEligibility(creatorId))
+                .thenReturn(Optional.of(new AccountEligibilityView(creatorId, "ACTIVE", true, 1L, Instant.now())));
         when(accountDirectory.findAllByHandle(Set.of("dat")))
                 .thenReturn(Map.of(
                         "dat", new AccountView(mentionedId, "Dat", "dat", null, AccountState.ACTIVE, 1L, Instant.now())));
@@ -139,6 +142,8 @@ class SocialServiceTest {
 
         when(eligibilityDirectory.findVideoEligibility(videoId))
                 .thenReturn(Optional.of(eligibleVideo(videoId, creatorId)));
+        when(eligibilityDirectory.findAccountEligibility(creatorId))
+                .thenReturn(Optional.of(new AccountEligibilityView(creatorId, "ACTIVE", true, 1L, Instant.now())));
         when(accountDirectory.findAllByHandle(Set.of("nobody"))).thenReturn(Map.of());
         when(repository.addComment(eq(videoId), eq(commenterId), anyString(), isNull(), any()))
                 .thenAnswer(invocation -> new CommentView(
@@ -168,6 +173,53 @@ class SocialServiceTest {
 
     private void videoIsEligible() {
         when(eligibility.findVideoEligibility(videoId)).thenReturn(Optional.of(eligibleVideo(videoId, ownerId)));
+        creatorIs("ACTIVE", true);
+    }
+
+    private void creatorIs(String state, boolean eligible) {
+        when(eligibility.findAccountEligibility(ownerId))
+                .thenReturn(Optional.of(new AccountEligibilityView(ownerId, state, eligible, 1L, Instant.now())));
+    }
+
+    /**
+     * Suspending an account updates only the account projection; the creator's video rows keep
+     * {@code isVideoEligible = true}. Playback checks both, so a social write must too, or a
+     * suspended creator's videos go on collecting likes, comments and notifications.
+     */
+    @Test
+    void aSuspendedCreatorsVideoCannotBeLikedCommentedSharedOrViewed() {
+        videoIsEligible();
+        creatorIs("SUSPENDED", false);
+
+        for (Runnable action : List.<Runnable>of(
+                () -> service.like(videoId, viewerId),
+                () -> service.comment(videoId, viewerId, "hi"),
+                () -> service.share(videoId, viewerId),
+                () -> service.recordView(videoId, viewerId, 1000, false))) {
+            assertThat(catchThrowable(action::run)).isInstanceOf(SocialExceptions.VideoNotEligible.class);
+        }
+        verify(repository, never()).like(any(), any());
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void aCreatorWithNoAccountProjectionRowIsTreatedAsNotEligible() {
+        when(eligibility.findVideoEligibility(videoId)).thenReturn(Optional.of(eligibleVideo(videoId, ownerId)));
+        when(eligibility.findAccountEligibility(ownerId)).thenReturn(Optional.empty());
+
+        assertThat(catchThrowable(() -> service.like(videoId, viewerId)))
+                .isInstanceOf(SocialExceptions.VideoNotEligible.class);
+    }
+
+    @Test
+    void anUnlikeStillWorksWhenTheCreatorIsSuspended() {
+        videoIsEligible();
+        creatorIs("SUSPENDED", false);
+        when(repository.unlike(videoId, viewerId)).thenReturn(true);
+
+        service.unlike(videoId, viewerId);
+
+        assertThat(emitted()).hasSize(1);
     }
 
     /** What the service wrote to the outbox, as (eventType, payload) in order. */

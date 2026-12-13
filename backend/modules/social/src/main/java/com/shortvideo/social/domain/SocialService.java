@@ -3,6 +3,7 @@ package com.shortvideo.social.domain;
 import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.account.api.AccountView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
+import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
 import com.shortvideo.shared.events.AggregateTypes;
 import com.shortvideo.shared.events.EventEnvelope;
@@ -377,11 +378,21 @@ public class SocialService implements SocialDirectory {
         return repository.followedCreators(followerId, limit);
     }
 
+    /**
+     * The same allow as public playback: the video's own conjuncts <em>and</em> its creator's account.
+     * {@code isVideoEligible} never encodes account state, so checking it alone left a suspended
+     * creator's videos open to likes, comments, shares and the notifications they raise.
+     * The reason a call was refused is not surfaced: a missing video, a hidden one and a suspended
+     * creator all answer alike.
+     */
     private VideoEligibilityView requireEligible(String videoId) {
-        return eligibilityDirectory
-                .findVideoEligibility(videoId)
-                .filter(VideoEligibilityView::isVideoEligible)
-                .orElseThrow(() -> new SocialExceptions.VideoNotEligible("Video is not available"));
+        return switch (PublicEligibility.evaluate(eligibilityDirectory, videoId)) {
+            case PublicEligibility.Allowed allowed -> allowed.video();
+            case PublicEligibility.Refused refused -> {
+                log.debug("Social action on video {} refused: {}", videoId, refused.reason().description());
+                throw new SocialExceptions.VideoNotEligible("Video is not available");
+            }
+        };
     }
 
     /**

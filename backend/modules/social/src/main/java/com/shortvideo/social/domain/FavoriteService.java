@@ -3,6 +3,7 @@ package com.shortvideo.social.domain;
 import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.account.api.AccountView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
+import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -231,10 +232,10 @@ public class FavoriteService {
         return trimmed;
     }
 
+    /** Same allow as playback and {@link SocialService}: the video and its creator's account. */
     private void requireEligible(String videoId) {
-        eligibilityDirectory
-                .findVideoEligibility(videoId)
-                .filter(VideoEligibilityView::isVideoEligible)
-                .orElseThrow(() -> new SocialExceptions.VideoNotEligible("Video is not available"));
+        if (!(PublicEligibility.evaluate(eligibilityDirectory, videoId) instanceof PublicEligibility.Allowed)) {
+            throw new SocialExceptions.VideoNotEligible("Video is not available");
+        }
     }
 }
