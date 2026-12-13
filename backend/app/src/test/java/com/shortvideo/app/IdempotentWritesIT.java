@@ -144,6 +144,11 @@ class IdempotentWritesIT extends AbstractDatabaseIT {
     /** A video the eligibility projection says is servable, created by someone else. */
     private String eligibleVideo() {
         String videoId = UUID.randomUUID().toString();
+        String creatorId = UUID.randomUUID().toString();
+        jdbc.update(
+                "INSERT INTO eligibility.account_eligibility (account_id, account_state, is_account_eligible,"
+                        + " source_version, updated_at) VALUES (?, 'ACTIVE', true, 1, now())",
+                creatorId);
         jdbc.update(
                 """
                 INSERT INTO eligibility.video_eligibility (
@@ -155,7 +160,7 @@ class IdempotentWritesIT extends AbstractDatabaseIT {
                     true, 1, 1, 1, now())
                 """,
                 videoId,
-                UUID.randomUUID().toString());
+                creatorId);
         return videoId;
     }
 
