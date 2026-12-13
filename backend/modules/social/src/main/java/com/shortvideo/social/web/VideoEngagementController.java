@@ -52,7 +52,7 @@ public class VideoEngagementController {
     }
 
     @PostMapping("/{videoId}/shares")
-    @Operation(summary = "Record a share of a video")
+    @Operation(summary = "Record a share of a video; counted once per account")
     public ResponseEntity<Void> share(
             @PathVariable UUID videoId, @AuthenticationPrincipal AuthenticatedAccount caller) {
         socialService.share(videoId.toString(), caller.accountId());

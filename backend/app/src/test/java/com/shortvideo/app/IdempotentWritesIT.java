@@ -104,6 +104,20 @@ class IdempotentWritesIT extends AbstractDatabaseIT {
     }
 
     @Test
+    void sharingTheSameVideoAgainIsAcceptedButCountsOncePerAccount() {
+        String videoId = eligibleVideo();
+        String path = "/api/v1/videos/" + videoId + "/shares";
+
+        assertThat(post(path, null).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(post(path, null).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(shareCount(videoId)).isEqualTo(1);
+
+        setUp(); // signs in a second account
+        assertThat(post(path, null).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(shareCount(videoId)).isEqualTo(2);
+    }
+
+    @Test
     void concurrentFirstSavesAllSucceedAndShareOneDefaultCollection() throws Exception {
         int callers = 6;
         List<String> videos = new ArrayList<>();
@@ -162,6 +176,11 @@ class IdempotentWritesIT extends AbstractDatabaseIT {
                 videoId,
                 creatorId);
         return videoId;
+    }
+
+    private int shareCount(String videoId) {
+        Map<?, ?> counts = rest.getForObject(url("/api/v1/videos/" + videoId + "/counts"), Map.class);
+        return ((Number) counts.get("shareCount")).intValue();
     }
 
     private ResponseEntity<Map> post(String path, Object body) {

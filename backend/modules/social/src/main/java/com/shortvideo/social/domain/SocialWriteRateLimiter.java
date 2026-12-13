@@ -14,8 +14,8 @@ import org.springframework.stereotype.Component;
  *
  * <p>Like and follow are idempotent only while the row exists. Unliking and liking again inserts a
  * new row, which writes outbox events and sends the creator another notification, and so does
- * unfollowing and following again, so a loop of either floods an inbox and the relay. Every share
- * inserts a row, and every view is a write.
+ * unfollowing and following again, so a loop of either floods an inbox and the relay. A repeated
+ * share adds no row but still costs a lookup and an insert attempt, and every view is a write.
  *
  * <p>Unlike and unfollow are deliberately not limited, so an account can always take back what it
  * did. A loop still has to pass through like or follow each time, and without one the withdrawal

@@ -62,6 +62,7 @@ class SocialRepository {
     private static final String SHARE = """
             INSERT INTO social.video_share (share_id, video_id, account_id, created_at)
             VALUES (?, ?, ?, ?)
+            ON CONFLICT (video_id, account_id) DO NOTHING
             """;
 
     private static final String ADD_COMMENT = """
