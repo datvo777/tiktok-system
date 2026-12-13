@@ -38,12 +38,32 @@ public class NotificationService {
      */
     @Transactional
     public void create(String recipientAccountId, String type, String message, String relatedVideoId) {
+        create(recipientAccountId, type, message, relatedVideoId, null);
+    }
+
+    /**
+     * As {@link #create(String, String, String, String)}, but a notification with the same
+     * {@code dedupeKey} for the same recipient is created only once. The inbox claim already makes a
+     * redelivered event harmless; this covers a <em>new</em> event with the same cause, such as a
+     * like given, taken back and given again. The unique index behind it is the backstop for two
+     * consumer threads racing on the same key: the loser fails and, on redelivery, finds the row.
+     *
+     * @return false when it already existed and nothing was created.
+     */
+    @Transactional
+    public boolean create(
+            String recipientAccountId, String type, String message, String relatedVideoId, String dedupeKey) {
+        UUID recipient = UUID.fromString(recipientAccountId);
+        if (dedupeKey != null && repository.existsByRecipientAccountIdAndDedupeKey(recipient, dedupeKey)) {
+            return false;
+        }
         NotificationEntity entity = new NotificationEntity(
                 UUID.randomUUID(),
-                UUID.fromString(recipientAccountId),
+                recipient,
                 type,
                 message,
-                relatedVideoId == null ? null : UUID.fromString(relatedVideoId));
+                relatedVideoId == null ? null : UUID.fromString(relatedVideoId),
+                dedupeKey);
         NotificationEntity saved = repository.saveAndFlush(entity);
 
         var payload = new NotificationEvents.NotificationCreated(
@@ -66,6 +86,7 @@ public class NotificationService {
                 MDC.get("correlationId"),
                 null,
                 payload));
+        return true;
     }
 
     @Transactional

@@ -49,5 +49,7 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
     @Query("UPDATE NotificationEntity n SET n.read = true WHERE n.recipientAccountId = :recipientId AND n.read = false")
     int markAllRead(@Param("recipientId") UUID recipientAccountId);
 
+    boolean existsByRecipientAccountIdAndDedupeKey(UUID recipientAccountId, String dedupeKey);
+
     long countByRecipientAccountIdAndReadIsFalse(UUID recipientAccountId);
 }

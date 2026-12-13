@@ -77,13 +77,17 @@ class SocialNotificationListener {
                     }
                 }
                 case EventTypes.SOCIAL_VIDEO_LIKED -> {
-                    // The producer already drops self-likes and repeat likes, so
-                    // anything arriving here is a genuine first like by someone else.
+                    // The producer drops self-likes and repeat likes, but a like that is taken back
+                    // and given again is a new event each time. One person liking one video is one
+                    // notification, however many times they do it.
+                    String likerId = (String) p.get("likerId");
+                    String videoId = (String) p.get("videoId");
                     notificationService.create(
                             (String) p.get("videoOwnerId"),
                             "NEW_LIKE",
-                            displayName((String) p.get("likerId")) + " liked your video.",
-                            (String) p.get("videoId"));
+                            displayName(likerId) + " liked your video.",
+                            videoId,
+                            "like:" + likerId + ":" + videoId);
                 }
                 case EventTypes.SOCIAL_CREATOR_FOLLOWED -> {
                     String followerName = displayName((String) p.get("followerId"));
