@@ -118,6 +118,32 @@ class IdempotentWritesIT extends AbstractDatabaseIT {
     }
 
     @Test
+    void concurrentSharesByOneAccountAllSucceedAndCountOnce() throws Exception {
+        String videoId = eligibleVideo();
+        String path = "/api/v1/videos/" + videoId + "/shares";
+        int callers = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(callers);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<HttpStatus>> results = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return (HttpStatus) post(path, null).getStatusCode();
+                }));
+            }
+            start.countDown();
+            for (Future<HttpStatus> result : results) {
+                assertThat(result.get()).isEqualTo(HttpStatus.NO_CONTENT);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(shareCount(videoId)).isEqualTo(1);
+    }
+
+    @Test
     void concurrentFirstSavesAllSucceedAndShareOneDefaultCollection() throws Exception {
         int callers = 6;
         List<String> videos = new ArrayList<>();
