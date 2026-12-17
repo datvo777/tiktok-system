@@ -842,9 +842,14 @@ function FeedSlide({
     // every share opened a generic feed.
     const url = shareUrl(item.videoId);
     try {
-      if (navigator.share) await navigator.share({ url, title: item.title ?? 'Short video' });
-      else await navigator.clipboard.writeText(url);
-      setShareNote('Link copied');
+      if (navigator.share) {
+        // The OS share sheet sends the link itself; nothing was copied.
+        await navigator.share({ url, title: item.title ?? 'Short video' });
+        setShareNote('Shared');
+      } else {
+        await navigator.clipboard.writeText(url);
+        setShareNote('Link copied');
+      }
     } catch {
       // A dismissed share sheet rejects too; nothing to report either way.
       return;
