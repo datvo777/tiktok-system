@@ -858,8 +858,11 @@ function FeedSlide({
     try {
       await recordShare(item.videoId);
       void queryClient.invalidateQueries({ queryKey: ['counts', item.videoId] });
-    } catch {
-      // Best-effort: the share itself already succeeded client-side.
+    } catch (error) {
+      // Best-effort: the share itself already succeeded client-side, so the user
+      // is not told. Logged so a rate limiter or eligibility check rejecting
+      // shares en masse (429/404) is at least visible in the console.
+      console.warn('Recording share failed', item.videoId, error);
     }
   }
 
