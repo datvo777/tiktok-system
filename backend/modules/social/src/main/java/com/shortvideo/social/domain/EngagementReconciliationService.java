@@ -28,4 +28,16 @@ public class EngagementReconciliationService implements EngagementReconciler {
         String last = page.size() < limit ? null : page.get(page.size() - 1);
         return new Sweep(last, page.size(), corrected);
     }
+
+    @Override
+    @Transactional
+    public Sweep reconcileViews(String afterVideoId, int limit) {
+        List<String> page = repository.viewCountPage(afterVideoId, limit);
+        if (page.isEmpty()) {
+            return new Sweep(null, 0, 0);
+        }
+        int corrected = repository.reconcileViewCounts(page);
+        String last = page.size() < limit ? null : page.get(page.size() - 1);
+        return new Sweep(last, page.size(), corrected);
+    }
 }

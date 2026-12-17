@@ -92,7 +92,8 @@ public class SocialService implements SocialDirectory {
      * <p>Deliberately emits no event. A view is the highest-volume fact on the
      * platform by a wide margin, and putting one outbox row and one Kafka message
      * behind every play would swamp the relay for a signal nothing reacts to
-     * synchronously.
+     * synchronously. The video's stored view total is bumped in this transaction
+     * instead, on the account's first view of it (see V55), so it is exact.
      */
     @Transactional
     public void recordView(String videoId, String accountId, long watchedMs, boolean completed) {
@@ -121,7 +122,7 @@ public class SocialService implements SocialDirectory {
     @Transactional(readOnly = true)
     public VideoCountsView videoCounts(String videoId, String accountId) {
         requireEligible(videoId);
-        SocialCounts counts = repository.countsFor(videoId);
+        SocialCounts counts = repository.countsForDisplay(videoId);
         return new VideoCountsView(counts, accountId != null && repository.isLiked(videoId, accountId));
     }
 

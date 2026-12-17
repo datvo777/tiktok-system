@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -151,6 +152,18 @@ class SocialRepository {
                 (SELECT count(*) FROM social.video_view WHERE video_id = ?) AS view_count
             """;
 
+    /**
+     * {@link #COUNTS} with the view total read from the maintained one: at most {@link #VIEW_SLOTS}
+     * rows of one video instead of every viewer it has had.
+     */
+    private static final String DISPLAY_COUNTS = """
+            SELECT
+                (SELECT count(*) FROM social.video_like WHERE video_id = ?) AS like_count,
+                (SELECT count(*) FROM social.comment WHERE video_id = ? AND deleted_at IS NULL) AS comment_count,
+                (SELECT count(*) FROM social.video_share WHERE video_id = ?) AS share_count,
+                (SELECT COALESCE(sum(view_count), 0) FROM social.video_view_count WHERE video_id = ?) AS view_count
+            """;
+
     private static final String FOLLOW = """
             INSERT INTO social.follow (follower_id, followee_id, created_at)
             VALUES (?, ?, ?)
@@ -245,6 +258,48 @@ class SocialRepository {
                 total_watched_ms = social.video_view.total_watched_ms + EXCLUDED.total_watched_ms,
                 completed = social.video_view.completed OR EXCLUDED.completed,
                 last_viewed_at = EXCLUDED.last_viewed_at
+            RETURNING (xmax = 0) AS first_view
+            """;
+
+    /**
+     * How many rows a video's view total is spread over. See V55: enough that concurrent first
+     * views of a viral video rarely meet on one row, few enough that reading the total stays a
+     * handful of rows. Changing it needs no migration; the total is the sum over whatever exists.
+     */
+    static final int VIEW_SLOTS = 16;
+
+    private static final String ADD_VIEW_COUNT = """
+            INSERT INTO social.video_view_count (video_id, slot, view_count)
+            VALUES (?, ?, 1)
+            ON CONFLICT (video_id, slot) DO UPDATE
+            SET view_count = social.video_view_count.view_count + 1
+            """;
+
+    private static final String VIEW_COUNT_PAGE = """
+            SELECT video_id FROM social.video_view_count
+            WHERE video_id > ? GROUP BY video_id ORDER BY video_id LIMIT ?
+            """;
+
+    /**
+     * Adds to slot 0 the difference between a recount of the viewers and the stored sum, for each
+     * video whose two disagree. Both are read by the one statement's snapshot, and a view commits
+     * its row and its increment together, so they agree about every view the snapshot can see. A
+     * view that commits afterwards adds one to each side and the difference added here does not
+     * touch it, which is why no quiet period is needed, unlike the like and comment totals.
+     */
+    private static final String RECONCILE_VIEW_COUNT = """
+            INSERT INTO social.video_view_count (video_id, slot, view_count)
+            SELECT d.video_id, 0, d.diff
+            FROM (
+                SELECT x.video_id,
+                       (SELECT count(*) FROM social.video_view v WHERE v.video_id = x.video_id)
+                         - (SELECT COALESCE(sum(c.view_count), 0)
+                              FROM social.video_view_count c WHERE c.video_id = x.video_id) AS diff
+                FROM unnest(?::uuid[]) AS x(video_id)
+            ) d
+            WHERE d.diff <> 0
+            ON CONFLICT (video_id, slot) DO UPDATE
+            SET view_count = social.video_view_count.view_count + EXCLUDED.view_count
             """;
 
     /** Distinct viewers, not total plays: one person watching ten times is one view. */
@@ -277,16 +332,26 @@ class SocialRepository {
                 > 0;
     }
 
+    /**
+     * Records the view and, if it is this account's first of the video, adds it to the video's
+     * stored view total. Must run in a transaction, so the row and the total commit together;
+     * {@code SocialService.recordView} does.
+     */
     void recordView(String videoId, String accountId, long watchedMs, boolean completed) {
         Timestamp now = Timestamp.from(Instant.now());
-        jdbc.update(
+        UUID video = UUID.fromString(videoId);
+        Boolean firstView = jdbc.queryForObject(
                 RECORD_VIEW,
-                UUID.fromString(videoId),
+                Boolean.class,
+                video,
                 UUID.fromString(accountId),
                 Math.max(0, watchedMs),
                 completed,
                 now,
                 now);
+        if (Boolean.TRUE.equals(firstView)) {
+            jdbc.update(ADD_VIEW_COUNT, video, ThreadLocalRandom.current().nextInt(VIEW_SLOTS));
+        }
     }
 
     long viewCountFor(String videoId) {
@@ -475,6 +540,29 @@ class SocialRepository {
                 id);
     }
 
+    /**
+     * The counts shown on a video: likes, comments and shares counted from the source, views from
+     * the stored total.
+     *
+     * <p>Use {@link #countsFor} for anything that must be exact from the source tables.
+     */
+    SocialCounts countsForDisplay(String videoId) {
+        UUID id = UUID.fromString(videoId);
+        return jdbc.queryForObject(
+                DISPLAY_COUNTS,
+                (rs, rowNum) -> new SocialCounts(
+                        videoId,
+                        rs.getLong("like_count"),
+                        rs.getLong("comment_count"),
+                        rs.getLong("share_count"),
+                        // Clamped: a reconciliation correction can leave one slot below zero.
+                        Math.max(0, rs.getLong("view_count"))),
+                id,
+                id,
+                id,
+                id);
+    }
+
     /** @return true if this created a new relationship (false if already following). */
     boolean follow(String followerId, String followeeId) {
         int rows = jdbc.update(FOLLOW, UUID.fromString(followerId), UUID.fromString(followeeId), Timestamp.from(Instant.now()));
@@ -541,6 +629,20 @@ class SocialRepository {
         UUID[] ids = videoIds.stream().map(UUID::fromString).toArray(UUID[]::new);
         Timestamp cutoff = Timestamp.from(touchedBefore);
         return jdbc.update(RECONCILE_ENGAGEMENT, ids, cutoff, cutoff, cutoff, cutoff);
+    }
+
+    /** Video ids that have a stored view total, in id order, strictly after {@code afterVideoId}. */
+    List<String> viewCountPage(String afterVideoId, int limit) {
+        UUID after = afterVideoId == null ? new UUID(0, 0) : UUID.fromString(afterVideoId);
+        return jdbc.queryForList(VIEW_COUNT_PAGE, String.class, after, limit);
+    }
+
+    /** @return how many stored view totals were wrong and have been corrected. */
+    int reconcileViewCounts(Collection<String> videoIds) {
+        if (videoIds.isEmpty()) {
+            return 0;
+        }
+        return jdbc.update(RECONCILE_VIEW_COUNT, (Object) videoIds.stream().map(UUID::fromString).toArray(UUID[]::new));
     }
 
     Set<String> followedAmong(String followerId, Collection<String> creatorIds) {

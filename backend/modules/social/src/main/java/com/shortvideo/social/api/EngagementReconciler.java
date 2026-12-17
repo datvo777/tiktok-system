@@ -28,4 +28,17 @@ public interface EngagementReconciler {
      * @param corrected how many stored totals were wrong
      */
     record Sweep(String lastVideoId, int checked, int corrected) {}
+
+    /**
+     * The same for each video's stored view total, recounted from {@code social.video_view}.
+     *
+     * <p>That total is bumped in the transaction that records a first view, so it is not in doubt
+     * the way an event-fed total is, and there is no quiet period: a correction adds the
+     * difference it measured and a view committing meanwhile adds one to the source and to the
+     * total alike. What it repairs is a view recorded by code that did not bump the total.
+     * Covers videos that already have a stored total.
+     *
+     * @param afterVideoId resume after this video id; null starts from the beginning
+     */
+    Sweep reconcileViews(String afterVideoId, int limit);
 }

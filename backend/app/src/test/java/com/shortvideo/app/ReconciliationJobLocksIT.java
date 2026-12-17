@@ -49,4 +49,9 @@ class ReconciliationJobLocksIT extends AbstractDatabaseIT {
     void theEngagementTotalsSweepRunsUnderASchedulerLock() {
         assertRunsUnderLock("engagementReconciliationJob", "engagementReconciliation");
     }
+
+    @Test
+    void theViewTotalsSweepRunsUnderASchedulerLock() {
+        assertRunsUnderLock("viewCountReconciliationJob", "viewCountReconciliation");
+    }
 }
