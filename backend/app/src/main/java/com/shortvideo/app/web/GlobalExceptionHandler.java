@@ -456,6 +456,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                         "You have done that too many times recently. Try again later."));
     }
 
+    @ExceptionHandler(SocialExceptions.ReadRateLimited.class)
+    public ResponseEntity<ProblemDetail> socialReadRateLimited(SocialExceptions.ReadRateLimited e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(e.retryAfter().toSeconds()))
+                .body(problem(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "Too many requests",
+                        "Too many requests from this network. Try again shortly."));
+    }
+
     @ExceptionHandler(SocialExceptions.CommentNotFound.class)
     public ProblemDetail commentNotFound(SocialExceptions.CommentNotFound e) {
         return problem(HttpStatus.NOT_FOUND, "Not found", e.getMessage());

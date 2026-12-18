@@ -1,9 +1,12 @@
 package com.shortvideo.social.web;
 
 import com.shortvideo.shared.security.AuthenticatedAccount;
+import com.shortvideo.shared.security.ClientIpResolver;
+import com.shortvideo.social.domain.SocialReadRateLimiter;
 import com.shortvideo.social.domain.SocialService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -31,9 +34,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class VideoEngagementController {
 
     private final SocialService socialService;
+    private final SocialReadRateLimiter readRateLimiter;
+    private final ClientIpResolver clientIpResolver;
 
-    public VideoEngagementController(SocialService socialService) {
+    public VideoEngagementController(
+            SocialService socialService, SocialReadRateLimiter readRateLimiter, ClientIpResolver clientIpResolver) {
         this.socialService = socialService;
+        this.readRateLimiter = readRateLimiter;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @PostMapping("/{videoId}/likes")
@@ -74,11 +82,17 @@ public class VideoEngagementController {
         return ResponseEntity.noContent().build();
     }
 
-    /** Public: the totals are not viewer-specific, and only {@code liked} depends on who is asking. */
+    /**
+     * Public: the totals are not viewer-specific, and only {@code liked} depends on who is asking.
+     * Limited per address, because nobody has to sign in to ask.
+     */
     @GetMapping("/{videoId}/counts")
     @Operation(summary = "Like, comment, share and view counts, plus whether the caller has liked it")
     public ResponseEntity<SocialDtos.VideoCountsResponse> counts(
-            @PathVariable UUID videoId, @AuthenticationPrincipal AuthenticatedAccount caller) {
+            @PathVariable UUID videoId,
+            @AuthenticationPrincipal AuthenticatedAccount caller,
+            HttpServletRequest request) {
+        readRateLimiter.checkAllowed(clientIpResolver.resolve(request));
         return ResponseEntity.ok(SocialDtos.VideoCountsResponse.from(
                 socialService.videoCounts(videoId.toString(), caller == null ? null : caller.accountId())));
     }

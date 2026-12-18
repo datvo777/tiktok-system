@@ -41,7 +41,18 @@ public final class SocialExceptions {
         public CollectionLimitReached(String message) { super(message); }
     }
 
-    /** Too many comments or replies from one account in the window; answered 429 with Retry-After. */
+    /** Too many reads of a public endpoint from one address in the window; answered 429 with Retry-After. */
+    public static class ReadRateLimited extends RuntimeException {
+        private final java.time.Duration retryAfter;
+
+        public ReadRateLimited(java.time.Duration retryAfter) {
+            super("Too many requests");
+            this.retryAfter = retryAfter;
+        }
+
+        public java.time.Duration retryAfter() { return retryAfter; }
+    }
+
     /** A like, follow, share or view past the per-account limit. */
     public static class WriteRateLimited extends RuntimeException {
         private final java.time.Duration retryAfter;
@@ -54,6 +65,7 @@ public final class SocialExceptions {
         public java.time.Duration retryAfter() { return retryAfter; }
     }
 
+    /** Too many comments or replies from one account in the window; answered 429 with Retry-After. */
     public static class CommentRateLimited extends RuntimeException {
         private final java.time.Duration retryAfter;
 
