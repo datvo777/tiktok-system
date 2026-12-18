@@ -41,4 +41,16 @@ public interface EngagementReconciler {
      * @param afterVideoId resume after this video id; null starts from the beginning
      */
     Sweep reconcileViews(String afterVideoId, int limit);
+
+    /**
+     * The same for the like and comment totals the counts endpoint shows, recounted from
+     * {@code social.video_like} and {@code social.comment}. These are separate from the event-fed
+     * totals {@link #reconcile} repairs: they are written in the transaction of the like or
+     * comment, so like the view total they need no quiet period, and what they repair is a like or
+     * comment written by code that did not move them. Covers videos that already have a stored
+     * total.
+     *
+     * @param afterVideoId resume after this video id; null starts from the beginning
+     */
+    Sweep reconcileDisplayTotals(String afterVideoId, int limit);
 }

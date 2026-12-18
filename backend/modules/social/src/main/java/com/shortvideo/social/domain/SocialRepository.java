@@ -153,15 +153,68 @@ class SocialRepository {
             """;
 
     /**
-     * {@link #COUNTS} with the view total read from the maintained one: at most {@link #VIEW_SLOTS}
-     * rows of one video instead of every viewer it has had.
+     * {@link #COUNTS} with the like, comment and view totals read from the maintained ones: at most
+     * {@link #SLOTS} rows of one video each, instead of every like, comment and viewer it has had.
+     * Only the share total is still counted from its table. The video id is bound three times.
      */
     private static final String DISPLAY_COUNTS = """
+            WITH slots AS (
+                SELECT COALESCE(sum(like_count), 0) AS likes, COALESCE(sum(comment_count), 0) AS comments
+                FROM social.video_engagement_slot WHERE video_id = ?
+            )
             SELECT
-                (SELECT count(*) FROM social.video_like WHERE video_id = ?) AS like_count,
-                (SELECT count(*) FROM social.comment WHERE video_id = ? AND deleted_at IS NULL) AS comment_count,
+                slots.likes AS like_count,
+                slots.comments AS comment_count,
                 (SELECT count(*) FROM social.video_share WHERE video_id = ?) AS share_count,
                 (SELECT COALESCE(sum(view_count), 0) FROM social.video_view_count WHERE video_id = ?) AS view_count
+            FROM slots
+            """;
+
+    /**
+     * How many rows a video's like and comment totals are spread over, as {@link #VIEW_SLOTS} is for
+     * its views (see V56). Changing it needs no migration; a total is the sum over whatever exists.
+     */
+    static final int SLOTS = 16;
+
+    /** Moves a video's like and comment totals by the given amounts, in the slot named. */
+    private static final String ADD_ENGAGEMENT_SLOT = """
+            INSERT INTO social.video_engagement_slot (video_id, slot, like_count, comment_count)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (video_id, slot) DO UPDATE
+            SET like_count = social.video_engagement_slot.like_count + EXCLUDED.like_count,
+                comment_count = social.video_engagement_slot.comment_count + EXCLUDED.comment_count
+            """;
+
+    private static final String ENGAGEMENT_SLOT_PAGE = """
+            SELECT video_id FROM social.video_engagement_slot
+            WHERE video_id > ? GROUP BY video_id ORDER BY video_id LIMIT ?
+            """;
+
+    /**
+     * Adds to slot 0 the difference between a recount of the likes and live comments and the stored
+     * sums, for each video where either disagrees. Same argument as {@link #RECONCILE_VIEW_COUNT}:
+     * one statement's snapshot sees a like or comment and its bump together or neither, and one
+     * committing afterwards moves the source and the total by the same amount, so the difference
+     * added here does not touch it and no quiet period is needed.
+     */
+    private static final String RECONCILE_ENGAGEMENT_SLOTS = """
+            INSERT INTO social.video_engagement_slot (video_id, slot, like_count, comment_count)
+            SELECT d.video_id, 0, d.like_diff, d.comment_diff
+            FROM (
+                SELECT x.video_id,
+                       (SELECT count(*) FROM social.video_like l WHERE l.video_id = x.video_id)
+                         - (SELECT COALESCE(sum(s.like_count), 0)
+                              FROM social.video_engagement_slot s WHERE s.video_id = x.video_id) AS like_diff,
+                       (SELECT count(*) FROM social.comment c
+                         WHERE c.video_id = x.video_id AND c.deleted_at IS NULL)
+                         - (SELECT COALESCE(sum(s.comment_count), 0)
+                              FROM social.video_engagement_slot s WHERE s.video_id = x.video_id) AS comment_diff
+                FROM unnest(?::uuid[]) AS x(video_id)
+            ) d
+            WHERE d.like_diff <> 0 OR d.comment_diff <> 0
+            ON CONFLICT (video_id, slot) DO UPDATE
+            SET like_count = social.video_engagement_slot.like_count + EXCLUDED.like_count,
+                comment_count = social.video_engagement_slot.comment_count + EXCLUDED.comment_count
             """;
 
     private static final String FOLLOW = """
@@ -328,8 +381,13 @@ class SocialRepository {
      *     is what keeps a re-sent like from emitting a duplicate notification.
      */
     boolean like(String videoId, String accountId) {
-        return jdbc.update(LIKE, UUID.fromString(videoId), UUID.fromString(accountId), Timestamp.from(Instant.now()))
-                > 0;
+        UUID video = UUID.fromString(videoId);
+        boolean inserted =
+                jdbc.update(LIKE, video, UUID.fromString(accountId), Timestamp.from(Instant.now())) > 0;
+        if (inserted) {
+            addToEngagementSlot(video, 1, 0);
+        }
+        return inserted;
     }
 
     /**
@@ -369,7 +427,12 @@ class SocialRepository {
 
     /** @return true when a like was removed, false when there was none (a repeated unlike). */
     boolean unlike(String videoId, String accountId) {
-        return jdbc.update(UNLIKE, UUID.fromString(videoId), UUID.fromString(accountId)) > 0;
+        UUID video = UUID.fromString(videoId);
+        boolean removed = jdbc.update(UNLIKE, video, UUID.fromString(accountId)) > 0;
+        if (removed) {
+            addToEngagementSlot(video, -1, 0);
+        }
+        return removed;
     }
 
     boolean isLiked(String videoId, String accountId) {
@@ -403,6 +466,7 @@ class SocialRepository {
                 parentCommentId == null ? null : UUID.fromString(parentCommentId),
                 mentionedIds,
                 mentionedHandles);
+        addToEngagementSlot(UUID.fromString(videoId), 0, 1);
         return new CommentView(commentId.toString(), videoId, accountId, body, now, parentCommentId, 0, mentions);
     }
 
@@ -479,7 +543,7 @@ class SocialRepository {
      *     makes a repeated delete idempotent rather than an error. The caller needs
      *     the number because the video's comment count falls by exactly that much.
      */
-    int softDeleteComment(String commentId, String actorAccountId, boolean cascadeToReplies) {
+    int softDeleteComment(String videoId, String commentId, String actorAccountId, boolean cascadeToReplies) {
         Timestamp now = Timestamp.from(Instant.now());
         UUID actor = UUID.fromString(actorAccountId);
         UUID id = UUID.fromString(commentId);
@@ -487,7 +551,12 @@ class SocialRepository {
         if (cascadeToReplies) {
             hidden += jdbc.update(SOFT_DELETE_REPLIES, now, actor, id);
         }
-        return hidden + jdbc.update(SOFT_DELETE_COMMENT, now, actor, id);
+        hidden += jdbc.update(SOFT_DELETE_COMMENT, now, actor, id);
+        if (hidden > 0) {
+            // The comment and, for a top-level one, the replies that went with it.
+            addToEngagementSlot(UUID.fromString(videoId), 0, -hidden);
+        }
+        return hidden;
     }
 
     List<CommentView> listReplies(String commentId, CommentCursor cursor, int limit) {
@@ -541,8 +610,8 @@ class SocialRepository {
     }
 
     /**
-     * The counts shown on a video: likes, comments and shares counted from the source, views from
-     * the stored total.
+     * The counts shown on a video: likes, comments and views from their stored totals, shares
+     * counted from the source.
      *
      * <p>Use {@link #countsFor} for anything that must be exact from the source tables.
      */
@@ -552,15 +621,23 @@ class SocialRepository {
                 DISPLAY_COUNTS,
                 (rs, rowNum) -> new SocialCounts(
                         videoId,
-                        rs.getLong("like_count"),
-                        rs.getLong("comment_count"),
+                        // Clamped: a slot can be below zero, and so can a sum a reconciliation is about to fix.
+                        Math.max(0, rs.getLong("like_count")),
+                        Math.max(0, rs.getLong("comment_count")),
                         rs.getLong("share_count"),
-                        // Clamped: a reconciliation correction can leave one slot below zero.
                         Math.max(0, rs.getLong("view_count"))),
                 id,
                 id,
-                id,
                 id);
+    }
+
+    /**
+     * Moves the video's stored like and comment totals. Must run in the transaction of the like or
+     * comment it accounts for, so that the two commit or fail together.
+     */
+    private void addToEngagementSlot(UUID videoId, int likeDelta, int commentDelta) {
+        jdbc.update(
+                ADD_ENGAGEMENT_SLOT, videoId, ThreadLocalRandom.current().nextInt(SLOTS), likeDelta, commentDelta);
     }
 
     /** @return true if this created a new relationship (false if already following). */
@@ -643,6 +720,21 @@ class SocialRepository {
             return 0;
         }
         return jdbc.update(RECONCILE_VIEW_COUNT, (Object) videoIds.stream().map(UUID::fromString).toArray(UUID[]::new));
+    }
+
+    /** Video ids that have a stored like and comment total, in id order, strictly after {@code afterVideoId}. */
+    List<String> engagementSlotPage(String afterVideoId, int limit) {
+        UUID after = afterVideoId == null ? new UUID(0, 0) : UUID.fromString(afterVideoId);
+        return jdbc.queryForList(ENGAGEMENT_SLOT_PAGE, String.class, after, limit);
+    }
+
+    /** @return how many videos had a wrong like or comment total and have been corrected. */
+    int reconcileEngagementSlots(Collection<String> videoIds) {
+        if (videoIds.isEmpty()) {
+            return 0;
+        }
+        return jdbc.update(
+                RECONCILE_ENGAGEMENT_SLOTS, (Object) videoIds.stream().map(UUID::fromString).toArray(UUID[]::new));
     }
 
     Set<String> followedAmong(String followerId, Collection<String> creatorIds) {

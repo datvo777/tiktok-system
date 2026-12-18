@@ -250,7 +250,7 @@ public class SocialService implements SocialDirectory {
             // should not be able to probe for comment ids they cannot touch.
             throw new SocialExceptions.CommentNotFound("No such comment on this video");
         }
-        int hidden = repository.softDeleteComment(commentId, actorAccountId, comment.parentCommentId() == null);
+        int hidden = repository.softDeleteComment(videoId, commentId, actorAccountId, comment.parentCommentId() == null);
         if (hidden > 0) {
             // The comment and, for a top-level one, the replies that went with it.
             appendEngagement(videoId, 0, -hidden);

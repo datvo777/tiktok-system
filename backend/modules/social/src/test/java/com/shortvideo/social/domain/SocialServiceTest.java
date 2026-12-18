@@ -305,7 +305,7 @@ class SocialServiceTest {
         String commentId = UUID.randomUUID().toString();
         when(repository.findForDelete(commentId))
                 .thenReturn(Optional.of(new SocialRepository.CommentOwnership(commentId, videoId, viewerId, null)));
-        when(repository.softDeleteComment(commentId, viewerId, true)).thenReturn(4); // itself and three replies
+        when(repository.softDeleteComment(videoId, commentId, viewerId, true)).thenReturn(4); // itself and three replies
 
         service.deleteComment(videoId, commentId, viewerId);
 
@@ -320,7 +320,7 @@ class SocialServiceTest {
         String commentId = UUID.randomUUID().toString();
         when(repository.findForDelete(commentId))
                 .thenReturn(Optional.of(new SocialRepository.CommentOwnership(commentId, videoId, viewerId, null)));
-        when(repository.softDeleteComment(commentId, viewerId, true)).thenReturn(0);
+        when(repository.softDeleteComment(videoId, commentId, viewerId, true)).thenReturn(0);
 
         service.deleteComment(videoId, commentId, viewerId);
 
