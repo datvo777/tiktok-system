@@ -5,6 +5,8 @@ import com.shortvideo.account.api.AccountView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
+import com.shortvideo.shared.revocation.DurableRevocationReader;
+import com.shortvideo.shared.revocation.RevocationSubjects;
 import com.shortvideo.shared.events.AggregateTypes;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
@@ -37,6 +39,7 @@ public class SocialService implements SocialDirectory {
     private final OutboxWriter outboxWriter;
     private final CommentRateLimiter commentRateLimiter;
     private final SocialWriteRateLimiter writeRateLimiter;
+    private final DurableRevocationReader revocationReader;
 
     public SocialService(
             SocialRepository repository,
@@ -44,13 +47,15 @@ public class SocialService implements SocialDirectory {
             AccountDirectory accountDirectory,
             OutboxWriter outboxWriter,
             CommentRateLimiter commentRateLimiter,
-            SocialWriteRateLimiter writeRateLimiter) {
+            SocialWriteRateLimiter writeRateLimiter,
+            DurableRevocationReader revocationReader) {
         this.repository = repository;
         this.eligibilityDirectory = eligibilityDirectory;
         this.accountDirectory = accountDirectory;
         this.outboxWriter = outboxWriter;
         this.commentRateLimiter = commentRateLimiter;
         this.writeRateLimiter = writeRateLimiter;
+        this.revocationReader = revocationReader;
     }
 
     /**
@@ -380,20 +385,31 @@ public class SocialService implements SocialDirectory {
     }
 
     /**
-     * The same allow as public playback: the video's own conjuncts <em>and</em> its creator's account.
+     * The same allow as public playback: the video's own conjuncts <em>and</em> its creator's account,
+     * and then an active revocation on either. The eligibility projection is fed by events and so
+     * trails a takedown, whereas the revocation record is written with it; the feed, search and the
+     * media gateway all ask for it, and without it here a removed video kept taking likes, comments
+     * and shares until the projection caught up.
      * {@code isVideoEligible} never encodes account state, so checking it alone left a suspended
      * creator's videos open to likes, comments, shares and the notifications they raise.
-     * The reason a call was refused is not surfaced: a missing video, a hidden one and a suspended
-     * creator all answer alike.
+     * The reason a call was refused is not surfaced: a missing video, a hidden one, a revoked one and
+     * a suspended creator all answer alike.
      */
     private VideoEligibilityView requireEligible(String videoId) {
-        return switch (PublicEligibility.evaluate(eligibilityDirectory, videoId)) {
-            case PublicEligibility.Allowed allowed -> allowed.video();
-            case PublicEligibility.Refused refused -> {
-                log.debug("Social action on video {} refused: {}", videoId, refused.reason().description());
-                throw new SocialExceptions.VideoNotEligible("Video is not available");
-            }
-        };
+        VideoEligibilityView video =
+                switch (PublicEligibility.evaluate(eligibilityDirectory, videoId)) {
+                    case PublicEligibility.Allowed allowed -> allowed.video();
+                    case PublicEligibility.Refused refused -> {
+                        log.debug("Social action on video {} refused: {}", videoId, refused.reason().description());
+                        throw new SocialExceptions.VideoNotEligible("Video is not available");
+                    }
+                };
+        if (revocationReader.isActive(RevocationSubjects.VIDEO, videoId)
+                || revocationReader.isActive(RevocationSubjects.ACCOUNT, video.creatorId())) {
+            log.debug("Social action on video {} refused: an active revocation", videoId);
+            throw new SocialExceptions.VideoNotEligible("Video is not available");
+        }
+        return video;
     }
 
     /**

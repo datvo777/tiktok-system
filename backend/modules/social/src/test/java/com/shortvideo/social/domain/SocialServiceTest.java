@@ -20,6 +20,8 @@ import com.shortvideo.eligibility.api.VideoEligibilityView;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.outbox.OutboxWriter;
+import com.shortvideo.shared.revocation.DurableRevocationReader;
+import com.shortvideo.shared.revocation.RevocationSubjects;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +46,7 @@ class SocialServiceTest {
     @Test
     void profileForSuspendedAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
-        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class));
+        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
 
         String suspendedId = UUID.randomUUID().toString();
         when(accountDirectory.find(suspendedId)).thenReturn(Optional.of(suspendedAccount(suspendedId)));
@@ -63,7 +65,7 @@ class SocialServiceTest {
     @Test
     void followOfSuspendedAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
-        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class));
+        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
         String followerId = UUID.randomUUID().toString();
 
         String suspendedId = UUID.randomUUID().toString();
@@ -97,7 +99,7 @@ class SocialServiceTest {
         EligibilityDirectory eligibilityDirectory = mock(EligibilityDirectory.class);
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
         OutboxWriter outboxWriter = mock(OutboxWriter.class);
-        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class));
+        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
 
         String videoId = UUID.randomUUID().toString();
         String creatorId = UUID.randomUUID().toString();
@@ -134,7 +136,7 @@ class SocialServiceTest {
         EligibilityDirectory eligibilityDirectory = mock(EligibilityDirectory.class);
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
         OutboxWriter outboxWriter = mock(OutboxWriter.class);
-        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class));
+        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
 
         String videoId = UUID.randomUUID().toString();
         String creatorId = UUID.randomUUID().toString();
@@ -166,7 +168,8 @@ class SocialServiceTest {
     private final SocialRepository repository = mock(SocialRepository.class);
     private final EligibilityDirectory eligibility = mock(EligibilityDirectory.class);
     private final OutboxWriter outbox = mock(OutboxWriter.class);
-    private final SocialService service = new SocialService(repository, eligibility, mock(AccountDirectory.class), outbox, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class));
+    private final DurableRevocationReader revocations = mock(DurableRevocationReader.class);
+    private final SocialService service = new SocialService(repository, eligibility, mock(AccountDirectory.class), outbox, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), revocations);
     private final String videoId = UUID.randomUUID().toString();
     private final String ownerId = UUID.randomUUID().toString();
     private final String viewerId = UUID.randomUUID().toString();
@@ -200,6 +203,46 @@ class SocialServiceTest {
         }
         verify(repository, never()).like(any(), any());
         verify(outbox, never()).append(any());
+    }
+
+    /**
+     * The eligibility projection is fed by events and trails a takedown; the revocation record is
+     * written with it. Feed, search and the media gateway all ask for it, so a removed video (or a
+     * revoked creator) must stop taking engagement and stop answering counts here too, even while
+     * the projection still says it is eligible.
+     */
+    @Test
+    void aRevokedVideoOrCreatorCannotBeLikedCommentedSharedViewedOrCounted() {
+        for (String subject : List.of(RevocationSubjects.VIDEO, RevocationSubjects.ACCOUNT)) {
+            videoIsEligible();
+            when(revocations.isActive(anyString(), anyString())).thenReturn(false);
+            when(revocations.isActive(eq(subject), anyString())).thenReturn(true);
+
+            for (Runnable action : List.<Runnable>of(
+                    () -> service.like(videoId, viewerId),
+                    () -> service.comment(videoId, viewerId, "hi"),
+                    () -> service.share(videoId, viewerId),
+                    () -> service.recordView(videoId, viewerId, 1000, false),
+                    () -> service.videoCounts(videoId, viewerId))) {
+                assertThat(catchThrowable(action::run))
+                        .as("revoked %s", subject)
+                        .isInstanceOf(SocialExceptions.VideoNotEligible.class);
+            }
+        }
+        verify(repository, never()).like(any(), any());
+        verify(repository, never()).countsForDisplay(any());
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void anUnlikeStillWorksOnARevokedVideo() {
+        videoIsEligible();
+        when(revocations.isActive(anyString(), anyString())).thenReturn(true);
+        when(repository.unlike(videoId, viewerId)).thenReturn(true);
+
+        service.unlike(videoId, viewerId);
+
+        assertThat(emitted()).hasSize(1);
     }
 
     @Test

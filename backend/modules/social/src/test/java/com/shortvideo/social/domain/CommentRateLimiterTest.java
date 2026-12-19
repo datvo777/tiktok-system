@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.shared.outbox.OutboxWriter;
+import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.security.IpRateLimiter;
 import java.time.Duration;
 import java.util.UUID;
@@ -60,7 +61,7 @@ class CommentRateLimiterTest {
         var rateLimiter = mock(CommentRateLimiter.class);
         var service = new SocialService(
                 repository, eligibility, mock(AccountDirectory.class), outbox, rateLimiter,
-                mock(SocialWriteRateLimiter.class));
+                mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
         String account = UUID.randomUUID().toString();
         doThrow(new SocialExceptions.CommentRateLimited(WINDOW)).when(rateLimiter).checkAllowed(account);
 

@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.shared.outbox.OutboxWriter;
+import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.security.IpRateLimiter;
 import java.time.Duration;
 import java.util.UUID;
@@ -59,7 +60,7 @@ class SocialWriteRateLimiterTest {
         var outbox = mock(OutboxWriter.class);
         var rateLimiter = mock(SocialWriteRateLimiter.class);
         var service = new SocialService(
-                repository, eligibility, accounts, outbox, mock(CommentRateLimiter.class), rateLimiter);
+                repository, eligibility, accounts, outbox, mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class));
         String account = UUID.randomUUID().toString();
         String target = UUID.randomUUID().toString();
         doThrow(new SocialExceptions.WriteRateLimited(WINDOW)).when(rateLimiter).checkAllowed(any(), any());
@@ -82,7 +83,7 @@ class SocialWriteRateLimiterTest {
         var eligibility = mock(EligibilityDirectory.class);
         var service = new SocialService(
                 mock(SocialRepository.class), eligibility, mock(AccountDirectory.class), mock(OutboxWriter.class),
-                mock(CommentRateLimiter.class), rateLimiter);
+                mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class));
 
         service.unlike(UUID.randomUUID().toString(), UUID.randomUUID().toString());
         service.unfollow(UUID.randomUUID().toString(), UUID.randomUUID().toString());
