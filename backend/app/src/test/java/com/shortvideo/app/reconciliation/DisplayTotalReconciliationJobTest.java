@@ -16,7 +16,7 @@ class DisplayTotalReconciliationJobTest {
 
     private final EngagementReconciler reconciler = mock(EngagementReconciler.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
-    private final DisplayTotalReconciliationJob job = new DisplayTotalReconciliationJob(reconciler, meters);
+    private final DisplayTotalReconciliationJob job = new DisplayTotalReconciliationJob(reconciler, meters, 500);
 
     @Test
     void resumesWhereTheLastPageEndedAndStartsOverAfterTheEnd() {

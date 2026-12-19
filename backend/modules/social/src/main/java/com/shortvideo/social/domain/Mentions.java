@@ -21,13 +21,19 @@ final class Mentions {
 
     private static final Pattern CANDIDATE = Pattern.compile("(?<![\\w.@])@([A-Za-z0-9_]{3,30})\\b");
 
+    /**
+     * A 500-character body can hold over a hundred handles, and every distinct one is a lookup on
+     * the write path. Nobody tags that many people in earnest; the rest are left as plain text.
+     */
+    static final int MAX_MENTIONS = 5;
+
     static Set<String> parse(String body) {
         Set<String> handles = new LinkedHashSet<>();
         if (body == null) {
             return handles;
         }
         Matcher matcher = CANDIDATE.matcher(body);
-        while (matcher.find()) {
+        while (handles.size() < MAX_MENTIONS && matcher.find()) {
             handles.add(matcher.group(1).toLowerCase(Locale.ROOT));
         }
         return handles;

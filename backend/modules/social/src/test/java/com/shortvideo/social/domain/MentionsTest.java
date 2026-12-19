@@ -40,4 +40,18 @@ class MentionsTest {
     void returnsNothingForNullBody() {
         assertThat(Mentions.parse(null)).isEmpty();
     }
+
+    @Test
+    void keepsOnlyTheFirstFewDistinctHandles() {
+        String body = "@aaa @bbb @ccc @ddd @eee @fff @ggg";
+
+        assertThat(Mentions.parse(body)).containsExactly("aaa", "bbb", "ccc", "ddd", "eee");
+    }
+
+    @Test
+    void aRepeatedHandleDoesNotUseUpTheLimit() {
+        String body = "@aaa @aaa @aaa @bbb @ccc @ddd @eee @fff";
+
+        assertThat(Mentions.parse(body)).containsExactly("aaa", "bbb", "ccc", "ddd", "eee");
+    }
 }
