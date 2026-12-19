@@ -430,6 +430,15 @@ const VIEW_THRESHOLD_MS = 3000;
  */
 const RESUME_RENEWAL_MARGIN_MS = 10_000;
 
+/** How long to wait before retrying a throttled counts request when the server gave no `Retry-After`. */
+const COUNTS_RETRY_FALLBACK_MS = 5_000;
+
+/**
+ * The longest wait before that retry. `Retry-After` is the whole rate-limit window, an upper bound
+ * rather than when it actually resets, and the viewer has usually scrolled on by then.
+ */
+const COUNTS_RETRY_MAX_MS = 15_000;
+
 /**
  * Stands in for a slide outside the render window: same outer box (so scroll
  * position stays a simple index * clientHeight) but no video element, no HLS
@@ -532,10 +541,15 @@ function FeedSlide({
     retry: false,
   });
 
+  // Throttled (429) is the one failure here a retry fixes, so wait out what the server asked and
+  // try once more; anything else stays a plain failure. A card that cannot get its counts still
+  // plays, it just shows no totals.
   const counts = useQuery({
     queryKey: countsKey,
     queryFn: () => getVideoCounts(item.videoId),
-    retry: false,
+    retry: (failureCount, error) => failureCount < 1 && error instanceof ApiError && error.status === 429,
+    retryDelay: (_attempt, error) =>
+      Math.min((error instanceof ApiError ? error.retryAfterMs : undefined) ?? COUNTS_RETRY_FALLBACK_MS, COUNTS_RETRY_MAX_MS),
   });
 
   // Whether this video is in any of the viewer's collections. Its own query
