@@ -1,6 +1,9 @@
 package com.shortvideo.shared.security;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -22,12 +25,21 @@ import org.springframework.stereotype.Component;
  * <em>right</em>, never the leftmost: taking the leftmost entry (as an earlier
  * version of this class did) reads back exactly the attacker-controlled text,
  * making the header worse than not trusting it at all.
+ *
+ * <p>The opposite mistake is quiet too: behind a proxy that was never declared, every
+ * caller resolves to the proxy's address and the per-IP limiters become one bucket for the
+ * whole site. A header that arrives while nothing is trusted is the one visible sign of
+ * that, so the first such request logs a warning (once; a client can send the header
+ * itself, so it must not be a way to fill the log).
  */
 @Component
 public class ClientIpResolver {
 
+    private static final Logger log = LoggerFactory.getLogger(ClientIpResolver.class);
+
     private final boolean trustForwardedFor;
     private final int trustedHopCount;
+    private final AtomicBoolean warnedAboutUntrustedHeader = new AtomicBoolean();
 
     public ClientIpResolver(
             @Value("${shortvideo.rate-limit.trust-forwarded-for:false}") boolean trustForwardedFor,
@@ -49,6 +61,13 @@ public class ClientIpResolver {
                     return hops[index].trim();
                 }
             }
+        } else if (request.getHeader("X-Forwarded-For") != null
+                && warnedAboutUntrustedHeader.compareAndSet(false, true)) {
+            log.warn(
+                    "Received X-Forwarded-For while shortvideo.rate-limit.trust-forwarded-for is false. If a reverse "
+                            + "proxy is in front of this service, every caller now shares the proxy's address and one "
+                            + "per-IP rate-limit bucket: set SHORTVIDEO_RATE_LIMIT_TRUST_FORWARDED_FOR=true "
+                            + "(and SHORTVIDEO_RATE_LIMIT_TRUSTED_HOP_COUNT to the number of trusted proxies).");
         }
         return request.getRemoteAddr();
     }

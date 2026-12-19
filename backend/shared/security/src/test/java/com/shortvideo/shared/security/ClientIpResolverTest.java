@@ -4,8 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 /**
  * X-Forwarded-For is append-on-the-right: each trusted hop appends its view of
@@ -80,5 +85,46 @@ class ClientIpResolverTest {
         HttpServletRequest request = requestWith(null, "10.0.0.1");
 
         assertThat(resolver.resolve(request)).isEqualTo("10.0.0.1");
+    }
+
+    /**
+     * Behind a proxy nobody told us about, every caller resolves to the proxy and shares one
+     * rate-limit bucket. The header turning up while nothing is trusted is the only visible sign,
+     * so it is logged -- once, because a client can send the header itself.
+     */
+    @Test
+    void warnsOnceWhenTheHeaderArrivesButNoProxyIsTrusted() {
+        Logger logger = (Logger) LoggerFactory.getLogger(ClientIpResolver.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ClientIpResolver resolver = new ClientIpResolver(false, 1);
+
+            resolver.resolve(requestWith("9.9.9.9", "10.0.0.1"));
+            resolver.resolve(requestWith("8.8.8.8", "10.0.0.1"));
+
+            assertThat(appender.list).hasSize(1);
+            assertThat(appender.list.get(0).getLevel()).isEqualTo(Level.WARN);
+            assertThat(appender.list.get(0).getFormattedMessage()).contains("TRUST_FORWARDED_FOR");
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void doesNotWarnWhenThereIsNoHeaderOrTheProxyIsTrusted() {
+        Logger logger = (Logger) LoggerFactory.getLogger(ClientIpResolver.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            new ClientIpResolver(false, 1).resolve(requestWith(null, "10.0.0.1"));
+            new ClientIpResolver(true, 1).resolve(requestWith("9.9.9.9", "10.0.0.1"));
+
+            assertThat(appender.list).isEmpty();
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 }
