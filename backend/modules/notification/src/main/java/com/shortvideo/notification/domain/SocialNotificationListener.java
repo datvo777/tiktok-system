@@ -14,7 +14,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Notifies a creator of new comments and followers (brief section 20, Milestone 7). */
+/** Notifies a creator of new likes, comments, replies and followers (brief section 20, Milestone 7). */
 @Component
 class SocialNotificationListener {
 
@@ -34,11 +34,20 @@ class SocialNotificationListener {
         this.objectMapper = objectMapper;
     }
 
-    @KafkaListener(topics = Topics.SOCIAL_EVENTS, groupId = "notification-social-listener")
+    // The topic has three partitions and carries the platform's highest-volume events (likes,
+    // comments, follows), so this is the one listener given a thread per partition. Records
+    // with the same key share a partition, so per-key order is unchanged. Not applied to the
+    // others: each extra thread competes for the database connection pool.
+    @KafkaListener(topics = Topics.SOCIAL_EVENTS, groupId = "notification-social-listener", concurrency = "3")
     @Transactional
     public void onSocialEvent(String payload) {
         try {
             EventEnvelope<Map<String, Object>> envelope = EnvelopeCodec.decode(objectMapper, payload);
+            // A count delta is emitted for every like and comment and means nothing to a
+            // notification. Skipped before the claim, so it does not also cost an inbox row.
+            if (EventTypes.SOCIAL_VIDEO_ENGAGEMENT_CHANGED.equals(envelope.eventType())) {
+                return;
+            }
             if (!inbox.claim(CONSUMER, envelope.eventId())) {
                 return;
             }
@@ -48,12 +57,40 @@ class SocialNotificationListener {
                     String commenterId = (String) p.get("commenterId");
                     String videoOwnerId = (String) p.get("videoOwnerId");
                     if (!commenterId.equals(videoOwnerId)) { // no self-notification for commenting on your own video
+                        String videoId = (String) p.get("videoId");
                         notificationService.create(
                                 videoOwnerId,
                                 "NEW_COMMENT",
                                 displayName(commenterId) + " commented on your video.",
-                                (String) p.get("videoId"));
+                                videoId,
+                                burstKey("comment", commenterId, videoId, envelope));
                     }
+                }
+                case EventTypes.SOCIAL_COMMENT_REPLIED -> {
+                    String replierId = (String) p.get("replierId");
+                    String parentAuthorId = (String) p.get("parentAuthorId");
+                    // Replying to yourself is not news to you.
+                    if (!replierId.equals(parentAuthorId)) {
+                        notificationService.create(
+                                parentAuthorId,
+                                "COMMENT_REPLY",
+                                displayName(replierId) + " replied to your comment.",
+                                (String) p.get("videoId"),
+                                burstKey("reply", replierId, (String) p.get("parentCommentId"), envelope));
+                    }
+                }
+                case EventTypes.SOCIAL_VIDEO_LIKED -> {
+                    // The producer drops self-likes and repeat likes, but a like that is taken back
+                    // and given again is a new event each time. One person liking one video is one
+                    // notification, however many times they do it.
+                    String likerId = (String) p.get("likerId");
+                    String videoId = (String) p.get("videoId");
+                    notificationService.create(
+                            (String) p.get("videoOwnerId"),
+                            "NEW_LIKE",
+                            displayName(likerId) + " liked your video.",
+                            videoId,
+                            "like:" + likerId + ":" + videoId);
                 }
                 case EventTypes.SOCIAL_CREATOR_FOLLOWED -> {
                     String followerName = displayName((String) p.get("followerId"));
@@ -66,6 +103,18 @@ class SocialNotificationListener {
             log.warn("Failed to apply social event to notifications; will retry on redelivery", e);
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * Unlike a like, every comment is a genuinely new thing, so the key cannot be "the same cause".
+     * It is "the same person, on the same thing, within the same hour" instead: one account may post
+     * thirty comments in ten minutes, and the creator should not get thirty notifications (and thirty
+     * outbox rows behind them) for one person's burst. The bucket comes from the event's own
+     * timestamp, not the clock, so a redelivery lands in the same bucket as the original.
+     */
+    private static String burstKey(String kind, String actorId, String targetId, EventEnvelope<?> envelope) {
+        long hour = envelope.occurredAt().getEpochSecond() / 3600;
+        return kind + ":" + actorId + ":" + targetId + ":" + hour;
     }
 
     private String displayName(String accountId) {
