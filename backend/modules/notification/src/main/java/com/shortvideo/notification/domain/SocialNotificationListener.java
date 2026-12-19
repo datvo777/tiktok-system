@@ -57,11 +57,13 @@ class SocialNotificationListener {
                     String commenterId = (String) p.get("commenterId");
                     String videoOwnerId = (String) p.get("videoOwnerId");
                     if (!commenterId.equals(videoOwnerId)) { // no self-notification for commenting on your own video
+                        String videoId = (String) p.get("videoId");
                         notificationService.create(
                                 videoOwnerId,
                                 "NEW_COMMENT",
                                 displayName(commenterId) + " commented on your video.",
-                                (String) p.get("videoId"));
+                                videoId,
+                                burstKey("comment", commenterId, videoId, envelope));
                     }
                 }
                 case EventTypes.SOCIAL_COMMENT_REPLIED -> {
@@ -73,7 +75,8 @@ class SocialNotificationListener {
                                 parentAuthorId,
                                 "COMMENT_REPLY",
                                 displayName(replierId) + " replied to your comment.",
-                                (String) p.get("videoId"));
+                                (String) p.get("videoId"),
+                                burstKey("reply", replierId, (String) p.get("parentCommentId"), envelope));
                     }
                 }
                 case EventTypes.SOCIAL_VIDEO_LIKED -> {
@@ -100,6 +103,18 @@ class SocialNotificationListener {
             log.warn("Failed to apply social event to notifications; will retry on redelivery", e);
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * Unlike a like, every comment is a genuinely new thing, so the key cannot be "the same cause".
+     * It is "the same person, on the same thing, within the same hour" instead: one account may post
+     * thirty comments in ten minutes, and the creator should not get thirty notifications (and thirty
+     * outbox rows behind them) for one person's burst. The bucket comes from the event's own
+     * timestamp, not the clock, so a redelivery lands in the same bucket as the original.
+     */
+    private static String burstKey(String kind, String actorId, String targetId, EventEnvelope<?> envelope) {
+        long hour = envelope.occurredAt().getEpochSecond() / 3600;
+        return kind + ":" + actorId + ":" + targetId + ":" + hour;
     }
 
     private String displayName(String accountId) {

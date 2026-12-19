@@ -60,4 +60,62 @@ class SocialNotificationListenerTest {
         verify(notifications).create(eq("o1"), eq("NEW_LIKE"), anyString(), eq("v1"), eq("like:l2:v1"));
         verify(notifications).create(eq("o1"), eq("NEW_LIKE"), anyString(), eq("v2"), eq("like:l1:v2"));
     }
+
+    private String eventAt(String type, Instant at, Map<String, Object> payload) throws Exception {
+        return mapper.writeValueAsString(new EventEnvelope<>(
+                UUID.randomUUID(), type, 1, "SOCIAL", UUID.randomUUID().toString(), 1L, at, "p", "m", "c", null, payload));
+    }
+
+    /** A burst of comments from one person is one notification: same key inside the hour. */
+    @Test
+    void commentsFromOnePersonOnOneVideoInTheSameHourShareAKey() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+        when(accounts.find(anyString())).thenReturn(Optional.empty());
+        Instant t = Instant.parse("2026-12-19T10:05:00Z");
+        Map<String, Object> commented = Map.of("videoId", "v1", "commenterId", "c1", "videoOwnerId", "o1");
+        String key = "comment:c1:v1:" + t.getEpochSecond() / 3600;
+
+        listener.onSocialEvent(eventAt(EventTypes.SOCIAL_VIDEO_COMMENTED, t, commented));
+        listener.onSocialEvent(eventAt(EventTypes.SOCIAL_VIDEO_COMMENTED, t.plusSeconds(600), commented));
+
+        verify(notifications, org.mockito.Mockito.times(2))
+                .create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq(key));
+    }
+
+    @Test
+    void aCommentInALaterHourOrFromSomeoneElseGetsItsOwnKey() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+        when(accounts.find(anyString())).thenReturn(Optional.empty());
+        Instant t = Instant.parse("2026-12-19T10:55:00Z");
+
+        listener.onSocialEvent(eventAt(
+                EventTypes.SOCIAL_VIDEO_COMMENTED, t,
+                Map.of("videoId", "v1", "commenterId", "c1", "videoOwnerId", "o1")));
+        listener.onSocialEvent(eventAt(
+                EventTypes.SOCIAL_VIDEO_COMMENTED, t.plusSeconds(600),
+                Map.of("videoId", "v1", "commenterId", "c1", "videoOwnerId", "o1")));
+        listener.onSocialEvent(eventAt(
+                EventTypes.SOCIAL_VIDEO_COMMENTED, t,
+                Map.of("videoId", "v1", "commenterId", "c2", "videoOwnerId", "o1")));
+
+        long hour = t.getEpochSecond() / 3600;
+        verify(notifications).create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c1:v1:" + hour));
+        verify(notifications)
+                .create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c1:v1:" + (hour + 1)));
+        verify(notifications).create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c2:v1:" + hour));
+    }
+
+    @Test
+    void repliesAreKeyedByReplierAndTheCommentTheyAnswer() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+        when(accounts.find(anyString())).thenReturn(Optional.empty());
+        Instant t = Instant.parse("2026-12-19T10:05:00Z");
+
+        listener.onSocialEvent(eventAt(
+                EventTypes.SOCIAL_COMMENT_REPLIED, t,
+                Map.of("videoId", "v1", "replierId", "r1", "parentAuthorId", "a1", "parentCommentId", "pc1")));
+
+        verify(notifications).create(
+                eq("a1"), eq("COMMENT_REPLY"), anyString(), eq("v1"), eq("reply:r1:pc1:" + t.getEpochSecond() / 3600));
+    }
 }
