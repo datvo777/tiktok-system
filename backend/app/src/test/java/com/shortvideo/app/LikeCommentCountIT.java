@@ -168,6 +168,28 @@ class LikeCommentCountIT extends AbstractDatabaseIT {
                 .isZero();
     }
 
+    /**
+     * During a rolling deploy an instance on the old code writes a like and touches no slot row, so
+     * a video whose first likes all came from it has none. It did emit the event that creates the
+     * feed's {@code video_engagement} row, which is how the sweep finds it.
+     */
+    @Test
+    void theSweepReachesAVideoWhoseOnlyLikesCameFromAnInstanceThatWroteNoSlotRow() {
+        String video = eligibleVideo();
+        for (int i = 0; i < 3; i++) {
+            jdbc.update(
+                    "INSERT INTO social.video_like (video_id, account_id, created_at) VALUES (?::uuid, ?::uuid, now())",
+                    video,
+                    account());
+        }
+        jdbc.update("INSERT INTO social.video_engagement (video_id, like_count, comment_count) VALUES (?::uuid, 3, 0)", video);
+        assertThat(shownLikes(video)).isZero();
+
+        reconciler.reconcileDisplayTotals(null, 100_000);
+
+        assertThat(shownLikes(video)).isEqualTo(3);
+    }
+
     @Test
     void aTotalBelowZeroIsShownAsZero() {
         String video = eligibleVideo();

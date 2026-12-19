@@ -185,9 +185,22 @@ class SocialRepository {
                 comment_count = social.video_engagement_slot.comment_count + EXCLUDED.comment_count
             """;
 
+    /**
+     * The videos to recount: those with a stored total, and those the event-fed table knows about.
+     * The second branch is what lets the sweep reach a video whose first like or comment came from
+     * an instance still on the old code during a rolling deploy: that one wrote no row here, so
+     * walking this table alone would never visit it and it would show zero for good, whereas it did
+     * emit the event that created its {@code video_engagement} row. Each branch is cut to a page
+     * before the merge so neither is read past what the page needs.
+     */
     private static final String ENGAGEMENT_SLOT_PAGE = """
-            SELECT video_id FROM social.video_engagement_slot
-            WHERE video_id > ? GROUP BY video_id ORDER BY video_id LIMIT ?
+            SELECT video_id FROM (
+                (SELECT video_id FROM social.video_engagement_slot
+                 WHERE video_id > ? GROUP BY video_id ORDER BY video_id LIMIT ?)
+                UNION
+                (SELECT video_id FROM social.video_engagement
+                 WHERE video_id > ? ORDER BY video_id LIMIT ?)
+            ) v ORDER BY video_id LIMIT ?
             """;
 
     /**
@@ -722,10 +735,10 @@ class SocialRepository {
         return jdbc.update(RECONCILE_VIEW_COUNT, (Object) videoIds.stream().map(UUID::fromString).toArray(UUID[]::new));
     }
 
-    /** Video ids that have a stored like and comment total, in id order, strictly after {@code afterVideoId}. */
+    /** Video ids that have a stored like and comment total or an event-fed one, in id order, strictly after {@code afterVideoId}. */
     List<String> engagementSlotPage(String afterVideoId, int limit) {
         UUID after = afterVideoId == null ? new UUID(0, 0) : UUID.fromString(afterVideoId);
-        return jdbc.queryForList(ENGAGEMENT_SLOT_PAGE, String.class, after, limit);
+        return jdbc.queryForList(ENGAGEMENT_SLOT_PAGE, String.class, after, limit, after, limit, limit);
     }
 
     /** @return how many videos had a wrong like or comment total and have been corrected. */
