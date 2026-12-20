@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -133,10 +134,25 @@ public class SocialService implements SocialDirectory {
 
     @Transactional
     public CommentView comment(String videoId, String accountId, String body) {
+        return comment(videoId, accountId, body, null);
+    }
+
+    /**
+     * @param idempotencyKey optional. A retry with the key a comment was already posted under returns
+     *     that comment and emits nothing, so a client that timed out and re-sent does not post twice
+     *     or notify the creator twice. The retry still counts against the rate limit, as it must for
+     *     the limit to mean anything.
+     */
+    @Transactional
+    public CommentView comment(String videoId, String accountId, String body, String idempotencyKey) {
         // Before any read: a throttled call should cost a counter increment, not a lookup.
         commentRateLimiter.checkAllowed(accountId);
         String videoOwnerId = requireEligible(videoId).creatorId();
-        CommentView comment = repository.addComment(videoId, accountId, body, null, resolveMentions(body));
+        String key = normalizeKey(idempotencyKey);
+        CommentView comment = insertComment(videoId, accountId, body, null, key);
+        if (comment == null) {
+            return replayOf(accountId, key, videoId, body, null);
+        }
         appendEngagement(videoId, 0, 1);
         append(
                 EventTypes.SOCIAL_VIDEO_COMMENTED,
@@ -152,6 +168,13 @@ public class SocialService implements SocialDirectory {
      */
     @Transactional
     public CommentView reply(String videoId, String parentCommentId, String accountId, String body) {
+        return reply(videoId, parentCommentId, accountId, body, null);
+    }
+
+    /** As {@link #comment(String, String, String, String)}; the key is per account, not per parent. */
+    @Transactional
+    public CommentView reply(
+            String videoId, String parentCommentId, String accountId, String body, String idempotencyKey) {
         commentRateLimiter.checkAllowed(accountId);
         String videoOwnerId = requireEligible(videoId).creatorId();
         // One query both validates the parent and yields the person to notify.
@@ -159,14 +182,53 @@ public class SocialService implements SocialDirectory {
                 .topLevelCommentAuthor(parentCommentId, videoId)
                 .orElseThrow(() -> new SocialExceptions.CommentNotFound("No such comment on this video"));
 
-        CommentView reply =
-                repository.addComment(videoId, accountId, body, parentCommentId, resolveMentions(body));
+        String key = normalizeKey(idempotencyKey);
+        CommentView reply = insertComment(videoId, accountId, body, parentCommentId, key);
+        if (reply == null) {
+            return replayOf(accountId, key, videoId, body, parentCommentId);
+        }
         appendEngagement(videoId, 0, 1);
         append(
                 EventTypes.SOCIAL_COMMENT_REPLIED,
                 new SocialEvents.CommentReplied(
                         videoId, accountId, parentAuthorId, videoOwnerId, parentCommentId, reply.commentId()));
         return reply;
+    }
+
+    /** @return the new comment, or null when {@code key} was already used by this account. */
+    private CommentView insertComment(
+            String videoId, String accountId, String body, String parentCommentId, String key) {
+        List<CommentMention> mentions = resolveMentions(body);
+        if (key == null) {
+            return repository.addComment(videoId, accountId, body, parentCommentId, mentions);
+        }
+        return repository
+                .addCommentOnce(videoId, accountId, body, parentCommentId, mentions, key)
+                .orElse(null);
+    }
+
+    /**
+     * The comment a retried request already created. It must be the same request: a key reused for
+     * different content, or for a comment since removed, is the client's bug and is refused rather
+     * than answered with something it did not send.
+     */
+    private CommentView replayOf(
+            String accountId, String key, String videoId, String body, String parentCommentId) {
+        return repository
+                .findCommentByKey(accountId, key)
+                .filter(c -> c.videoId().equals(videoId)
+                        && c.body().equals(body)
+                        && Objects.equals(c.parentCommentId(), parentCommentId))
+                .orElseThrow(() -> new SocialExceptions.IdempotencyKeyConflict(
+                        "This Idempotency-Key belongs to a different or removed comment; use a new key"));
+    }
+
+    private static String normalizeKey(String key) {
+        if (key == null || key.isBlank()) {
+            return null;
+        }
+        String trimmed = key.trim();
+        return trimmed.length() > 200 ? trimmed.substring(0, 200) : trimmed;
     }
 
     /**

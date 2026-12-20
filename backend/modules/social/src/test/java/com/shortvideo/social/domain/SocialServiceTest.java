@@ -369,4 +369,82 @@ class SocialServiceTest {
 
         verify(outbox, never()).append(any());
     }
+
+    // --- Idempotency-Key: a retried comment is the same comment, not a second one
+
+    private CommentView stored(String commentId, String body, String parentId) {
+        return new CommentView(commentId, videoId, viewerId, body, Instant.now(), parentId, 0, List.of());
+    }
+
+    @Test
+    void aKeyedCommentIsPostedOnceAndAnnouncedOnce() {
+        videoIsEligible();
+        when(repository.addCommentOnce(eq(videoId), eq(viewerId), eq("hi"), isNull(), any(), eq("k1")))
+                .thenReturn(Optional.of(stored("c1", "hi", null)));
+
+        CommentView posted = service.comment(videoId, viewerId, "hi", " k1 ");
+
+        assertThat(posted.commentId()).isEqualTo("c1");
+        assertThat(emitted()).extracting(EventEnvelope::eventType)
+                .containsExactlyInAnyOrder(
+                        EventTypes.SOCIAL_VIDEO_COMMENTED, EventTypes.SOCIAL_VIDEO_ENGAGEMENT_CHANGED);
+    }
+
+    @Test
+    void aRetryWithTheSameKeyReturnsTheOriginalAndEmitsNothing() {
+        videoIsEligible();
+        when(repository.addCommentOnce(eq(videoId), eq(viewerId), eq("hi"), isNull(), any(), eq("k1")))
+                .thenReturn(Optional.empty());
+        when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.of(stored("c1", "hi", null)));
+
+        CommentView again = service.comment(videoId, viewerId, "hi", "k1");
+
+        assertThat(again.commentId()).isEqualTo("c1");
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void aKeyReusedForDifferentContentIsAConflictNotASilentReplay() {
+        videoIsEligible();
+        when(repository.addCommentOnce(any(), any(), any(), any(), any(), eq("k1"))).thenReturn(Optional.empty());
+        when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.of(stored("c1", "first text", null)));
+
+        assertThat(catchThrowable(() -> service.comment(videoId, viewerId, "other text", "k1")))
+                .isInstanceOf(SocialExceptions.IdempotencyKeyConflict.class);
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void aKeyWhoseCommentWasRemovedIsAConflict() {
+        videoIsEligible();
+        when(repository.addCommentOnce(any(), any(), any(), any(), any(), eq("k1"))).thenReturn(Optional.empty());
+        when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.empty());
+
+        assertThat(catchThrowable(() -> service.comment(videoId, viewerId, "hi", "k1")))
+                .isInstanceOf(SocialExceptions.IdempotencyKeyConflict.class);
+    }
+
+    @Test
+    void aReplyRetryMustNameTheSameParent() {
+        videoIsEligible();
+        String parentId = UUID.randomUUID().toString();
+        String otherParent = UUID.randomUUID().toString();
+        when(repository.topLevelCommentAuthor(otherParent, videoId)).thenReturn(Optional.of(ownerId));
+        when(repository.addCommentOnce(any(), any(), any(), any(), any(), eq("k1"))).thenReturn(Optional.empty());
+        when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.of(stored("r1", "hello", parentId)));
+
+        assertThat(catchThrowable(() -> service.reply(videoId, otherParent, viewerId, "hello", "k1")))
+                .isInstanceOf(SocialExceptions.IdempotencyKeyConflict.class);
+    }
+
+    @Test
+    void aBlankKeyIsTreatedAsNoKey() {
+        videoIsEligible();
+        when(repository.addComment(eq(videoId), eq(viewerId), eq("hi"), isNull(), any()))
+                .thenReturn(stored("c1", "hi", null));
+
+        service.comment(videoId, viewerId, "hi", "   ");
+
+        verify(repository, never()).addCommentOnce(any(), any(), any(), any(), any(), any());
+    }
 }

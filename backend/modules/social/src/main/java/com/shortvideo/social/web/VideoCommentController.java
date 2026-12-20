@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -34,12 +35,13 @@ public class VideoCommentController {
     }
 
     @PostMapping("/{videoId}/comments")
-    @Operation(summary = "Comment on a video")
+    @Operation(summary = "Comment on a video; a retry with the same Idempotency-Key returns the original comment")
     public ResponseEntity<SocialDtos.CommentResponse> comment(
             @PathVariable UUID videoId,
             @AuthenticationPrincipal AuthenticatedAccount caller,
-            @Valid @RequestBody SocialDtos.CreateCommentRequest request) {
-        var comment = socialService.comment(videoId.toString(), caller.accountId(), request.body());
+            @Valid @RequestBody SocialDtos.CreateCommentRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        var comment = socialService.comment(videoId.toString(), caller.accountId(), request.body(), idempotencyKey);
         return ResponseEntity.status(201).body(SocialDtos.CommentResponse.from(comment));
     }
 
@@ -70,13 +72,15 @@ public class VideoCommentController {
     }
 
     @PostMapping("/{videoId}/comments/{commentId}/replies")
-    @Operation(summary = "Reply to a comment on a video")
+    @Operation(summary = "Reply to a comment on a video; a retry with the same Idempotency-Key returns the original reply")
     public ResponseEntity<SocialDtos.CommentResponse> reply(
             @PathVariable UUID videoId,
             @PathVariable UUID commentId,
             @AuthenticationPrincipal AuthenticatedAccount caller,
-            @Valid @RequestBody SocialDtos.CreateCommentRequest request) {
-        var reply = socialService.reply(videoId.toString(), commentId.toString(), caller.accountId(), request.body());
+            @Valid @RequestBody SocialDtos.CreateCommentRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        var reply = socialService.reply(
+                videoId.toString(), commentId.toString(), caller.accountId(), request.body(), idempotencyKey);
         return ResponseEntity.status(201).body(SocialDtos.CommentResponse.from(reply));
     }
 

@@ -18,6 +18,15 @@ public final class SocialExceptions {
         public CommentNotFound(String message) { super(message); }
     }
 
+    /**
+     * An Idempotency-Key that was already used for a different comment, or for one that has since
+     * been removed. Answered 409, as upload does: replaying the key cannot honestly return "the same
+     * comment", and silently posting a new one would defeat the point of sending a key.
+     */
+    public static class IdempotencyKeyConflict extends RuntimeException {
+        public IdempotencyKeyConflict(String message) { super(message); }
+    }
+
     /** A page cursor that this service did not issue. */
     public static class InvalidCursor extends RuntimeException {
         public InvalidCursor(String message) { super(message); }

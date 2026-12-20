@@ -466,6 +466,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                         "Too many requests from this network. Try again shortly."));
     }
 
+    @ExceptionHandler(SocialExceptions.IdempotencyKeyConflict.class)
+    public ProblemDetail commentIdempotencyConflict(SocialExceptions.IdempotencyKeyConflict e) {
+        return problem(HttpStatus.CONFLICT, "Idempotency key already used", e.getMessage());
+    }
+
     @ExceptionHandler(SocialExceptions.CommentNotFound.class)
     public ProblemDetail commentNotFound(SocialExceptions.CommentNotFound e) {
         return problem(HttpStatus.NOT_FOUND, "Not found", e.getMessage());

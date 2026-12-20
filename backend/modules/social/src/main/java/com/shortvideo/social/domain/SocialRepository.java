@@ -74,6 +74,27 @@ class SocialRepository {
             """;
 
     /**
+     * As {@link #ADD_COMMENT} but keyed: a second insert by the same account with the same key does
+     * nothing, which is also what makes two racing retries safe. The conflict target repeats the
+     * partial index's predicate, which Postgres requires to infer it.
+     */
+    private static final String ADD_COMMENT_ONCE = """
+            INSERT INTO social.comment
+                (comment_id, video_id, account_id, body, created_at, parent_comment_id,
+                 mentioned_account_ids, mentioned_handles, idempotency_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (account_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+            """;
+
+    /** Live rows only: a removed comment is not something a retry should hand back. */
+    private static final String FIND_COMMENT_BY_KEY = """
+            SELECT comment_id, video_id, account_id, body, created_at, parent_comment_id,
+                   mentioned_account_ids, mentioned_handles
+            FROM social.comment
+            WHERE account_id = ? AND idempotency_key = ? AND deleted_at IS NULL
+            """;
+
+    /**
      * One page of top-level comments, newest first, each with the count of its
      * own live replies.
      *
@@ -481,6 +502,62 @@ class SocialRepository {
                 mentionedHandles);
         addToEngagementSlot(UUID.fromString(videoId), 0, 1);
         return new CommentView(commentId.toString(), videoId, accountId, body, now, parentCommentId, 0, mentions);
+    }
+
+    /**
+     * {@link #addComment} for a request that carries an Idempotency-Key.
+     *
+     * @return the new comment, or empty when this account already used the key -- a retry. Nothing
+     *     is written and the video's count is not touched in that case.
+     */
+    Optional<CommentView> addCommentOnce(
+            String videoId,
+            String accountId,
+            String body,
+            String parentCommentId,
+            List<CommentMention> mentions,
+            String idempotencyKey) {
+        UUID commentId = UUID.randomUUID();
+        Instant now = Instant.now();
+        UUID[] mentionedIds = mentions.stream().map(m -> UUID.fromString(m.accountId())).toArray(UUID[]::new);
+        String[] mentionedHandles = mentions.stream().map(CommentMention::handle).toArray(String[]::new);
+        int inserted = jdbc.update(
+                ADD_COMMENT_ONCE,
+                commentId,
+                UUID.fromString(videoId),
+                UUID.fromString(accountId),
+                body,
+                Timestamp.from(now),
+                parentCommentId == null ? null : UUID.fromString(parentCommentId),
+                mentionedIds,
+                mentionedHandles,
+                idempotencyKey);
+        if (inserted == 0) {
+            return Optional.empty();
+        }
+        addToEngagementSlot(UUID.fromString(videoId), 0, 1);
+        return Optional.of(
+                new CommentView(commentId.toString(), videoId, accountId, body, now, parentCommentId, 0, mentions));
+    }
+
+    /** The live comment this account posted under this key, if any. */
+    Optional<CommentView> findCommentByKey(String accountId, String idempotencyKey) {
+        return jdbc
+                .query(
+                        FIND_COMMENT_BY_KEY,
+                        (rs, rowNum) -> new CommentView(
+                                rs.getString("comment_id"),
+                                rs.getString("video_id"),
+                                rs.getString("account_id"),
+                                rs.getString("body"),
+                                rs.getTimestamp("created_at").toInstant(),
+                                rs.getString("parent_comment_id"),
+                                0,
+                                readMentions(rs)),
+                        UUID.fromString(accountId),
+                        idempotencyKey)
+                .stream()
+                .findFirst();
     }
 
     /**
