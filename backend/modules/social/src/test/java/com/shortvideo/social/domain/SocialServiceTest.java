@@ -3,6 +3,7 @@ package com.shortvideo.social.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -114,7 +115,7 @@ class SocialServiceTest {
         when(accountDirectory.findAllByHandle(Set.of("dat")))
                 .thenReturn(Map.of(
                         "dat", new AccountView(mentionedId, "Dat", "dat", null, AccountState.ACTIVE, 1L, Instant.now())));
-        when(repository.addComment(eq(videoId), eq(commenterId), anyString(), isNull(), any()))
+        when(repository.addComment(eq(videoId), eq(commenterId), anyString(), isNull(), any(), eq(false)))
                 .thenAnswer(invocation -> new CommentView(
                         UUID.randomUUID().toString(),
                         videoId,
@@ -148,7 +149,7 @@ class SocialServiceTest {
         when(eligibilityDirectory.findAccountEligibility(creatorId))
                 .thenReturn(Optional.of(new AccountEligibilityView(creatorId, "ACTIVE", true, 1L, Instant.now())));
         when(accountDirectory.findAllByHandle(Set.of("nobody"))).thenReturn(Map.of());
-        when(repository.addComment(eq(videoId), eq(commenterId), anyString(), isNull(), any()))
+        when(repository.addComment(eq(videoId), eq(commenterId), anyString(), isNull(), any(), eq(false)))
                 .thenAnswer(invocation -> new CommentView(
                         UUID.randomUUID().toString(),
                         videoId,
@@ -329,7 +330,7 @@ class SocialServiceTest {
         videoIsEligible();
         String parentId = UUID.randomUUID().toString();
         when(repository.topLevelCommentAuthor(parentId, videoId)).thenReturn(Optional.of(ownerId));
-        when(repository.addComment(eq(videoId), eq(viewerId), anyString(), any(), any()))
+        when(repository.addComment(eq(videoId), eq(viewerId), anyString(), any(), any(), eq(false)))
                 .thenAnswer(i -> new CommentView(
                         UUID.randomUUID().toString(), videoId, viewerId, i.getArgument(2), Instant.now(), null, 0, List.of()));
 
@@ -343,19 +344,32 @@ class SocialServiceTest {
                         new SocialEvents.EngagementChanged(videoId, 0, 1));
     }
 
+    /** Comments weigh on the ranking and can be repeated, so a creator's own do not count there. */
+    @Test
+    void theOwnersOwnCommentIsAnnouncedButDoesNotMoveTheRankingTotal() {
+        videoIsEligible();
+        when(repository.addComment(eq(videoId), eq(ownerId), anyString(), isNull(), any(), eq(true)))
+                .thenReturn(new CommentView("c1", videoId, ownerId, "hi", Instant.now(), null, 0, List.of()));
+
+        service.comment(videoId, ownerId, "hi");
+
+        assertThat(emitted()).extracting(EventEnvelope::eventType)
+                .containsExactly(EventTypes.SOCIAL_VIDEO_COMMENTED);
+    }
+
     @Test
     void removingATopLevelCommentTakesOffTheCommentAndTheRepliesThatWentWithIt() {
         videoIsEligible();
         String commentId = UUID.randomUUID().toString();
         when(repository.findForDelete(commentId))
                 .thenReturn(Optional.of(new SocialRepository.CommentOwnership(commentId, videoId, viewerId, null)));
-        when(repository.softDeleteComment(videoId, commentId, viewerId, true)).thenReturn(4); // itself and three replies
+        when(repository.softDeleteComment(videoId, commentId, viewerId, true)).thenReturn(new SocialRepository.Hidden(4, 3)); // itself and three replies, one of them the owner's
 
         service.deleteComment(videoId, commentId, viewerId);
 
         List<EventEnvelope<?>> events = emitted();
         assertThat(events).hasSize(1);
-        assertThat(change(events.get(0))).isEqualTo(new SocialEvents.EngagementChanged(videoId, 0, -4));
+        assertThat(change(events.get(0))).isEqualTo(new SocialEvents.EngagementChanged(videoId, 0, -3));
     }
 
     @Test
@@ -364,7 +378,7 @@ class SocialServiceTest {
         String commentId = UUID.randomUUID().toString();
         when(repository.findForDelete(commentId))
                 .thenReturn(Optional.of(new SocialRepository.CommentOwnership(commentId, videoId, viewerId, null)));
-        when(repository.softDeleteComment(videoId, commentId, viewerId, true)).thenReturn(0);
+        when(repository.softDeleteComment(videoId, commentId, viewerId, true)).thenReturn(new SocialRepository.Hidden(0, 0));
 
         service.deleteComment(videoId, commentId, viewerId);
 
@@ -380,7 +394,7 @@ class SocialServiceTest {
     @Test
     void aKeyedCommentIsPostedOnceAndAnnouncedOnce() {
         videoIsEligible();
-        when(repository.addCommentOnce(eq(videoId), eq(viewerId), eq("hi"), isNull(), any(), eq("k1")))
+        when(repository.addCommentOnce(eq(videoId), eq(viewerId), eq("hi"), isNull(), any(), eq(false), eq("k1")))
                 .thenReturn(Optional.of(stored("c1", "hi", null)));
 
         CommentView posted = service.comment(videoId, viewerId, "hi", " k1 ");
@@ -394,7 +408,7 @@ class SocialServiceTest {
     @Test
     void aRetryWithTheSameKeyReturnsTheOriginalAndEmitsNothing() {
         videoIsEligible();
-        when(repository.addCommentOnce(eq(videoId), eq(viewerId), eq("hi"), isNull(), any(), eq("k1")))
+        when(repository.addCommentOnce(eq(videoId), eq(viewerId), eq("hi"), isNull(), any(), eq(false), eq("k1")))
                 .thenReturn(Optional.empty());
         when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.of(stored("c1", "hi", null)));
 
@@ -407,7 +421,7 @@ class SocialServiceTest {
     @Test
     void aKeyReusedForDifferentContentIsAConflictNotASilentReplay() {
         videoIsEligible();
-        when(repository.addCommentOnce(any(), any(), any(), any(), any(), eq("k1"))).thenReturn(Optional.empty());
+        when(repository.addCommentOnce(any(), any(), any(), any(), any(), anyBoolean(), eq("k1"))).thenReturn(Optional.empty());
         when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.of(stored("c1", "first text", null)));
 
         assertThat(catchThrowable(() -> service.comment(videoId, viewerId, "other text", "k1")))
@@ -418,7 +432,7 @@ class SocialServiceTest {
     @Test
     void aKeyWhoseCommentWasRemovedIsAConflict() {
         videoIsEligible();
-        when(repository.addCommentOnce(any(), any(), any(), any(), any(), eq("k1"))).thenReturn(Optional.empty());
+        when(repository.addCommentOnce(any(), any(), any(), any(), any(), anyBoolean(), eq("k1"))).thenReturn(Optional.empty());
         when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.empty());
 
         assertThat(catchThrowable(() -> service.comment(videoId, viewerId, "hi", "k1")))
@@ -431,7 +445,7 @@ class SocialServiceTest {
         String parentId = UUID.randomUUID().toString();
         String otherParent = UUID.randomUUID().toString();
         when(repository.topLevelCommentAuthor(otherParent, videoId)).thenReturn(Optional.of(ownerId));
-        when(repository.addCommentOnce(any(), any(), any(), any(), any(), eq("k1"))).thenReturn(Optional.empty());
+        when(repository.addCommentOnce(any(), any(), any(), any(), any(), anyBoolean(), eq("k1"))).thenReturn(Optional.empty());
         when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.of(stored("r1", "hello", parentId)));
 
         assertThat(catchThrowable(() -> service.reply(videoId, otherParent, viewerId, "hello", "k1")))
@@ -441,11 +455,11 @@ class SocialServiceTest {
     @Test
     void aBlankKeyIsTreatedAsNoKey() {
         videoIsEligible();
-        when(repository.addComment(eq(videoId), eq(viewerId), eq("hi"), isNull(), any()))
+        when(repository.addComment(eq(videoId), eq(viewerId), eq("hi"), isNull(), any(), eq(false)))
                 .thenReturn(stored("c1", "hi", null));
 
         service.comment(videoId, viewerId, "hi", "   ");
 
-        verify(repository, never()).addCommentOnce(any(), any(), any(), any(), any(), any());
+        verify(repository, never()).addCommentOnce(any(), any(), any(), any(), any(), anyBoolean(), any());
     }
 }

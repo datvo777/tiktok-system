@@ -165,11 +165,15 @@ public class SocialService implements SocialDirectory {
     private CommentView addComment(String videoId, String accountId, String body, String idempotencyKey) {
         String videoOwnerId = requireEligible(videoId).creatorId();
         String key = normalizeKey(idempotencyKey);
-        CommentView comment = insertComment(videoId, accountId, body, null, key);
+        boolean byOwner = accountId.equals(videoOwnerId);
+        CommentView comment = insertComment(videoId, accountId, body, null, byOwner, key);
         if (comment == null) {
             return replayOf(accountId, key, videoId, body, null);
         }
-        appendEngagement(videoId, 0, 1);
+        // The owner's own comments are shown and counted, but do not rank their video (see V58).
+        if (!byOwner) {
+            appendEngagement(videoId, 0, 1);
+        }
         append(
                 EventTypes.SOCIAL_VIDEO_COMMENTED,
                 new SocialEvents.VideoCommented(videoId, accountId, videoOwnerId, comment.commentId()));
@@ -202,11 +206,14 @@ public class SocialService implements SocialDirectory {
                 .orElseThrow(() -> new SocialExceptions.CommentNotFound("No such comment on this video"));
 
         String key = normalizeKey(idempotencyKey);
-        CommentView reply = insertComment(videoId, accountId, body, parentCommentId, key);
+        boolean byOwner = accountId.equals(videoOwnerId);
+        CommentView reply = insertComment(videoId, accountId, body, parentCommentId, byOwner, key);
         if (reply == null) {
             return replayOf(accountId, key, videoId, body, parentCommentId);
         }
-        appendEngagement(videoId, 0, 1);
+        if (!byOwner) {
+            appendEngagement(videoId, 0, 1);
+        }
         append(
                 EventTypes.SOCIAL_COMMENT_REPLIED,
                 new SocialEvents.CommentReplied(
@@ -216,13 +223,18 @@ public class SocialService implements SocialDirectory {
 
     /** @return the new comment, or null when {@code key} was already used by this account. */
     private CommentView insertComment(
-            String videoId, String accountId, String body, String parentCommentId, String key) {
+            String videoId,
+            String accountId,
+            String body,
+            String parentCommentId,
+            boolean byOwner,
+            String key) {
         List<CommentMention> mentions = resolveMentions(body);
         if (key == null) {
-            return repository.addComment(videoId, accountId, body, parentCommentId, mentions);
+            return repository.addComment(videoId, accountId, body, parentCommentId, mentions, byOwner);
         }
         return repository
-                .addCommentOnce(videoId, accountId, body, parentCommentId, mentions, key)
+                .addCommentOnce(videoId, accountId, body, parentCommentId, mentions, byOwner, key)
                 .orElse(null);
     }
 
@@ -336,10 +348,10 @@ public class SocialService implements SocialDirectory {
             // should not be able to probe for comment ids they cannot touch.
             throw new SocialExceptions.CommentNotFound("No such comment on this video");
         }
-        int hidden = repository.softDeleteComment(videoId, commentId, actorAccountId, comment.parentCommentId() == null);
-        if (hidden > 0) {
-            // The comment and, for a top-level one, the replies that went with it.
-            appendEngagement(videoId, 0, -hidden);
+        SocialRepository.Hidden hidden = repository.softDeleteComment(
+                videoId, commentId, actorAccountId, comment.parentCommentId() == null);
+        if (hidden.ranked() > 0) {
+            appendEngagement(videoId, 0, -hidden.ranked());
         }
     }
 

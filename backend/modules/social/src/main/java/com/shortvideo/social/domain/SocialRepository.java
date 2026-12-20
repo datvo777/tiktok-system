@@ -69,8 +69,8 @@ class SocialRepository {
     private static final String ADD_COMMENT = """
             INSERT INTO social.comment
                 (comment_id, video_id, account_id, body, created_at, parent_comment_id,
-                 mentioned_account_ids, mentioned_handles)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 mentioned_account_ids, mentioned_handles, by_video_owner)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
     /**
@@ -81,8 +81,8 @@ class SocialRepository {
     private static final String ADD_COMMENT_ONCE = """
             INSERT INTO social.comment
                 (comment_id, video_id, account_id, body, created_at, parent_comment_id,
-                 mentioned_account_ids, mentioned_handles, idempotency_key)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 mentioned_account_ids, mentioned_handles, by_video_owner, idempotency_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (account_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
             """;
 
@@ -141,6 +141,7 @@ class SocialRepository {
             UPDATE social.comment
             SET deleted_at = ?, deleted_by = ?
             WHERE comment_id = ? AND deleted_at IS NULL
+            RETURNING by_video_owner
             """;
 
     /**
@@ -152,6 +153,7 @@ class SocialRepository {
             UPDATE social.comment
             SET deleted_at = ?, deleted_by = ?
             WHERE parent_comment_id = ? AND deleted_at IS NULL
+            RETURNING by_video_owner
             """;
 
     /**
@@ -289,7 +291,8 @@ class SocialRepository {
 
     /**
      * Recounts the given videos from the source tables and overwrites any stored total that
-     * differs. A row touched after {@code ?} (the cutoff) is left alone: a delta may still be
+     * differs. The owner's own comments are left out, as they are from the deltas: these totals
+     * only rank (see V58). A row touched after {@code ?} (the cutoff) is left alone: a delta may still be
      * in flight for it, and correcting now would count that delta twice.
      *
      * <p>{@code updated_at} only records deltas that have been applied, not likes or comments
@@ -306,7 +309,8 @@ class SocialRepository {
                 SELECT x.video_id,
                        (SELECT count(*) FROM social.video_like l WHERE l.video_id = x.video_id) AS likes,
                        (SELECT count(*) FROM social.comment c
-                         WHERE c.video_id = x.video_id AND c.deleted_at IS NULL) AS comments
+                         WHERE c.video_id = x.video_id AND c.deleted_at IS NULL
+                           AND NOT c.by_video_owner) AS comments
                 FROM unnest(?::uuid[]) AS x(video_id)
             ) s
             WHERE e.video_id = s.video_id
@@ -485,7 +489,12 @@ class SocialRepository {
     }
 
     CommentView addComment(
-            String videoId, String accountId, String body, String parentCommentId, List<CommentMention> mentions) {
+            String videoId,
+            String accountId,
+            String body,
+            String parentCommentId,
+            List<CommentMention> mentions,
+            boolean byVideoOwner) {
         UUID commentId = UUID.randomUUID();
         Instant now = Instant.now();
         UUID[] mentionedIds = mentions.stream().map(m -> UUID.fromString(m.accountId())).toArray(UUID[]::new);
@@ -499,7 +508,8 @@ class SocialRepository {
                 Timestamp.from(now),
                 parentCommentId == null ? null : UUID.fromString(parentCommentId),
                 mentionedIds,
-                mentionedHandles);
+                mentionedHandles,
+                byVideoOwner);
         addToEngagementSlot(UUID.fromString(videoId), 0, 1);
         return new CommentView(commentId.toString(), videoId, accountId, body, now, parentCommentId, 0, mentions);
     }
@@ -516,6 +526,7 @@ class SocialRepository {
             String body,
             String parentCommentId,
             List<CommentMention> mentions,
+            boolean byVideoOwner,
             String idempotencyKey) {
         UUID commentId = UUID.randomUUID();
         Instant now = Instant.now();
@@ -531,6 +542,7 @@ class SocialRepository {
                 parentCommentId == null ? null : UUID.fromString(parentCommentId),
                 mentionedIds,
                 mentionedHandles,
+                byVideoOwner,
                 idempotencyKey);
         if (inserted == 0) {
             return Optional.empty();
@@ -628,25 +640,30 @@ class SocialRepository {
     }
 
     /**
-     * @return how many live comments this call hid: the comment itself plus, for a
-     *     top-level one, its replies. Zero when the row was already gone, which
-     *     makes a repeated delete idempotent rather than an error. The caller needs
-     *     the number because the video's comment count falls by exactly that much.
+     * How many live comments a delete hid: all of them, by which the shown comment total falls, and
+     * those not written by the video's owner, by which the ranking total falls.
      */
-    int softDeleteComment(String videoId, String commentId, String actorAccountId, boolean cascadeToReplies) {
+    record Hidden(int total, int ranked) {}
+
+    /**
+     * @return what this call hid: the comment itself plus, for a top-level one, its replies. Zero
+     *     when the row was already gone, which makes a repeated delete idempotent rather than an
+     *     error.
+     */
+    Hidden softDeleteComment(String videoId, String commentId, String actorAccountId, boolean cascadeToReplies) {
         Timestamp now = Timestamp.from(Instant.now());
         UUID actor = UUID.fromString(actorAccountId);
         UUID id = UUID.fromString(commentId);
-        int hidden = 0;
+        List<Boolean> byOwner = new ArrayList<>();
         if (cascadeToReplies) {
-            hidden += jdbc.update(SOFT_DELETE_REPLIES, now, actor, id);
+            byOwner.addAll(jdbc.query(SOFT_DELETE_REPLIES, (rs, rowNum) -> rs.getBoolean(1), now, actor, id));
         }
-        hidden += jdbc.update(SOFT_DELETE_COMMENT, now, actor, id);
-        if (hidden > 0) {
+        byOwner.addAll(jdbc.query(SOFT_DELETE_COMMENT, (rs, rowNum) -> rs.getBoolean(1), now, actor, id));
+        if (!byOwner.isEmpty()) {
             // The comment and, for a top-level one, the replies that went with it.
-            addToEngagementSlot(UUID.fromString(videoId), 0, -hidden);
+            addToEngagementSlot(UUID.fromString(videoId), 0, -byOwner.size());
         }
-        return hidden;
+        return new Hidden(byOwner.size(), (int) byOwner.stream().filter(owner -> !owner).count());
     }
 
     List<CommentView> listReplies(String commentId, CommentCursor cursor, int limit) {
