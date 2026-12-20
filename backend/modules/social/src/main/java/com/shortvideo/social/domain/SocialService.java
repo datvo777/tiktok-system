@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 public class SocialService implements SocialDirectory {
@@ -41,7 +42,13 @@ public class SocialService implements SocialDirectory {
     private final CommentRateLimiter commentRateLimiter;
     private final SocialWriteRateLimiter writeRateLimiter;
     private final DurableRevocationReader revocationReader;
+    private final TransactionOperations transactions;
 
+    /**
+     * The rate-limited writes open their transaction through {@code transactions}, after the limit
+     * has been checked, instead of being {@code @Transactional}: the check is a Redis call, and a
+     * slow Redis must not leave every writer holding a database connection while it waits.
+     */
     public SocialService(
             SocialRepository repository,
             EligibilityDirectory eligibilityDirectory,
@@ -49,7 +56,8 @@ public class SocialService implements SocialDirectory {
             OutboxWriter outboxWriter,
             CommentRateLimiter commentRateLimiter,
             SocialWriteRateLimiter writeRateLimiter,
-            DurableRevocationReader revocationReader) {
+            DurableRevocationReader revocationReader,
+            TransactionOperations transactions) {
         this.repository = repository;
         this.eligibilityDirectory = eligibilityDirectory;
         this.accountDirectory = accountDirectory;
@@ -57,6 +65,7 @@ public class SocialService implements SocialDirectory {
         this.commentRateLimiter = commentRateLimiter;
         this.writeRateLimiter = writeRateLimiter;
         this.revocationReader = revocationReader;
+        this.transactions = transactions;
     }
 
     /**
@@ -64,9 +73,12 @@ public class SocialService implements SocialDirectory {
      * a client that re-sends a like — a retry, a double tap — does not produce a
      * second notification for the creator.
      */
-    @Transactional
     public void like(String videoId, String accountId) {
         writeRateLimiter.checkAllowed(SocialWriteRateLimiter.Action.LIKE, accountId);
+        transactions.executeWithoutResult(tx -> addLike(videoId, accountId));
+    }
+
+    private void addLike(String videoId, String accountId) {
         String videoOwnerId = requireEligible(videoId).creatorId();
         boolean newlyLiked = repository.like(videoId, accountId);
         if (newlyLiked) {
@@ -101,11 +113,12 @@ public class SocialService implements SocialDirectory {
      * synchronously. The video's stored view total is bumped in this transaction
      * instead, on the account's first view of it (see V55), so it is exact.
      */
-    @Transactional
     public void recordView(String videoId, String accountId, long watchedMs, boolean completed) {
         writeRateLimiter.checkAllowed(SocialWriteRateLimiter.Action.VIEW, accountId);
-        requireEligible(videoId);
-        repository.recordView(videoId, accountId, watchedMs, completed);
+        transactions.executeWithoutResult(tx -> {
+            requireEligible(videoId);
+            repository.recordView(videoId, accountId, watchedMs, completed);
+        });
     }
 
     @Override
@@ -114,11 +127,12 @@ public class SocialService implements SocialDirectory {
         return repository.viewedAmong(viewerId, videoIds);
     }
 
-    @Transactional
     public void share(String videoId, String accountId) {
         writeRateLimiter.checkAllowed(SocialWriteRateLimiter.Action.SHARE, accountId);
-        requireEligible(videoId);
-        repository.share(videoId, accountId);
+        transactions.executeWithoutResult(tx -> {
+            requireEligible(videoId);
+            repository.share(videoId, accountId);
+        });
     }
 
     /**
@@ -132,7 +146,6 @@ public class SocialService implements SocialDirectory {
         return new VideoCountsView(counts, accountId != null && repository.isLiked(videoId, accountId));
     }
 
-    @Transactional
     public CommentView comment(String videoId, String accountId, String body) {
         return comment(videoId, accountId, body, null);
     }
@@ -143,10 +156,13 @@ public class SocialService implements SocialDirectory {
      *     or notify the creator twice. The retry still counts against the rate limit, as it must for
      *     the limit to mean anything.
      */
-    @Transactional
     public CommentView comment(String videoId, String accountId, String body, String idempotencyKey) {
         // Before any read: a throttled call should cost a counter increment, not a lookup.
         commentRateLimiter.checkAllowed(accountId);
+        return transactions.execute(tx -> addComment(videoId, accountId, body, idempotencyKey));
+    }
+
+    private CommentView addComment(String videoId, String accountId, String body, String idempotencyKey) {
         String videoOwnerId = requireEligible(videoId).creatorId();
         String key = normalizeKey(idempotencyKey);
         CommentView comment = insertComment(videoId, accountId, body, null, key);
@@ -166,16 +182,19 @@ public class SocialService implements SocialDirectory {
      * comment event: that event names the video owner as recipient, so replies
      * used to notify the wrong person and leave the right one in silence.
      */
-    @Transactional
     public CommentView reply(String videoId, String parentCommentId, String accountId, String body) {
         return reply(videoId, parentCommentId, accountId, body, null);
     }
 
     /** As {@link #comment(String, String, String, String)}; the key is per account, not per parent. */
-    @Transactional
     public CommentView reply(
             String videoId, String parentCommentId, String accountId, String body, String idempotencyKey) {
         commentRateLimiter.checkAllowed(accountId);
+        return transactions.execute(tx -> addReply(videoId, parentCommentId, accountId, body, idempotencyKey));
+    }
+
+    private CommentView addReply(
+            String videoId, String parentCommentId, String accountId, String body, String idempotencyKey) {
         String videoOwnerId = requireEligible(videoId).creatorId();
         // One query both validates the parent and yields the person to notify.
         String parentAuthorId = repository
@@ -367,12 +386,15 @@ public class SocialService implements SocialDirectory {
         }
     }
 
-    @Transactional
     public void follow(String followerId, String followeeId) {
         if (followerId.equals(followeeId)) {
             throw new SocialExceptions.CannotFollowSelf("Cannot follow your own account");
         }
         writeRateLimiter.checkAllowed(SocialWriteRateLimiter.Action.FOLLOW, followerId);
+        transactions.executeWithoutResult(tx -> addFollow(followerId, followeeId));
+    }
+
+    private void addFollow(String followerId, String followeeId) {
         accountDirectory
                 .find(followeeId)
                 .filter(AccountView::isEligible)

@@ -16,9 +16,13 @@ import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.shared.outbox.OutboxWriter;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.security.IpRateLimiter;
+import java.util.Set;
+import java.lang.reflect.Modifier;
 import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -60,7 +64,7 @@ class SocialWriteRateLimiterTest {
         var outbox = mock(OutboxWriter.class);
         var rateLimiter = mock(SocialWriteRateLimiter.class);
         var service = new SocialService(
-                repository, eligibility, accounts, outbox, mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class));
+                repository, eligibility, accounts, outbox, mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction());
         String account = UUID.randomUUID().toString();
         String target = UUID.randomUUID().toString();
         doThrow(new SocialExceptions.WriteRateLimited(WINDOW)).when(rateLimiter).checkAllowed(any(), any());
@@ -77,13 +81,24 @@ class SocialWriteRateLimiterTest {
         verifyNoInteractions(repository, eligibility, accounts, outbox);
     }
 
+    /** The limit is a Redis call; none of these may hold a database connection while it waits. */
+    @Test
+    void noRateLimitedWriteOpensItsTransactionBeforeTheLimitIsChecked() {
+        var limited = Set.of("like", "follow", "share", "recordView", "comment", "reply");
+
+        assertThat(SocialService.class.getDeclaredMethods())
+                .filteredOn(m -> Modifier.isPublic(m.getModifiers()) && limited.contains(m.getName()))
+                .hasSizeGreaterThanOrEqualTo(limited.size())
+                .noneMatch(m -> m.isAnnotationPresent(Transactional.class));
+    }
+
     @Test
     void takingBackALikeOrAFollowIsNeverThrottled() {
         var rateLimiter = mock(SocialWriteRateLimiter.class);
         var eligibility = mock(EligibilityDirectory.class);
         var service = new SocialService(
                 mock(SocialRepository.class), eligibility, mock(AccountDirectory.class), mock(OutboxWriter.class),
-                mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class));
+                mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction());
 
         service.unlike(UUID.randomUUID().toString(), UUID.randomUUID().toString());
         service.unfollow(UUID.randomUUID().toString(), UUID.randomUUID().toString());

@@ -19,6 +19,7 @@ import com.shortvideo.shared.security.IpRateLimiter;
 import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionOperations;
 
 class CommentRateLimiterTest {
 
@@ -59,9 +60,10 @@ class CommentRateLimiterTest {
         var eligibility = mock(EligibilityDirectory.class);
         var outbox = mock(OutboxWriter.class);
         var rateLimiter = mock(CommentRateLimiter.class);
+        var transactions = mock(TransactionOperations.class);
         var service = new SocialService(
                 repository, eligibility, mock(AccountDirectory.class), outbox, rateLimiter,
-                mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
+                mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), transactions);
         String account = UUID.randomUUID().toString();
         doThrow(new SocialExceptions.CommentRateLimited(WINDOW)).when(rateLimiter).checkAllowed(account);
 
@@ -71,6 +73,7 @@ class CommentRateLimiterTest {
                         UUID.randomUUID().toString(), UUID.randomUUID().toString(), account, "hi"))
                 .isInstanceOf(SocialExceptions.CommentRateLimited.class);
 
-        verifyNoInteractions(repository, eligibility, outbox);
+        // Not even a transaction: the limit is checked before a database connection is taken.
+        verifyNoInteractions(repository, eligibility, outbox, transactions);
     }
 }

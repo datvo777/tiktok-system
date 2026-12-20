@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * Existence non-disclosure: a suspended (or otherwise ineligible) account must
@@ -46,7 +47,7 @@ class SocialServiceTest {
     @Test
     void profileForSuspendedAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
-        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
+        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction());
 
         String suspendedId = UUID.randomUUID().toString();
         when(accountDirectory.find(suspendedId)).thenReturn(Optional.of(suspendedAccount(suspendedId)));
@@ -65,7 +66,7 @@ class SocialServiceTest {
     @Test
     void followOfSuspendedAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
-        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
+        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction());
         String followerId = UUID.randomUUID().toString();
 
         String suspendedId = UUID.randomUUID().toString();
@@ -99,7 +100,7 @@ class SocialServiceTest {
         EligibilityDirectory eligibilityDirectory = mock(EligibilityDirectory.class);
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
         OutboxWriter outboxWriter = mock(OutboxWriter.class);
-        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
+        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction());
 
         String videoId = UUID.randomUUID().toString();
         String creatorId = UUID.randomUUID().toString();
@@ -136,7 +137,7 @@ class SocialServiceTest {
         EligibilityDirectory eligibilityDirectory = mock(EligibilityDirectory.class);
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
         OutboxWriter outboxWriter = mock(OutboxWriter.class);
-        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class));
+        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction());
 
         String videoId = UUID.randomUUID().toString();
         String creatorId = UUID.randomUUID().toString();
@@ -169,7 +170,7 @@ class SocialServiceTest {
     private final EligibilityDirectory eligibility = mock(EligibilityDirectory.class);
     private final OutboxWriter outbox = mock(OutboxWriter.class);
     private final DurableRevocationReader revocations = mock(DurableRevocationReader.class);
-    private final SocialService service = new SocialService(repository, eligibility, mock(AccountDirectory.class), outbox, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), revocations);
+    private final SocialService service = new SocialService(repository, eligibility, mock(AccountDirectory.class), outbox, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), revocations, TransactionOperations.withoutTransaction());
     private final String videoId = UUID.randomUUID().toString();
     private final String ownerId = UUID.randomUUID().toString();
     private final String viewerId = UUID.randomUUID().toString();
