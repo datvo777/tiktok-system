@@ -1257,7 +1257,7 @@ function CommentThread({
               <button className="comment-row-action" onClick={() => setRepliesOpen((v) => !v)}>
                 {repliesOpen
                   ? 'Hide replies'
-                  : `View ${comment.replyCount} ${comment.replyCount === 1 ? 'reply' : 'replies'}`}
+                  : `View ${formatReplyCount(comment.replyCount)} ${comment.replyCount === 1 ? 'reply' : 'replies'}`}
               </button>
             )}
           </>
@@ -1317,6 +1317,11 @@ function CommentThread({
       </CommentRow>
     </div>
   );
+}
+
+/** The server stops counting replies at 100. */
+function formatReplyCount(count: number): string {
+  return count > 99 ? '99+' : String(count);
 }
 
 /** The display name where there is one, falling back to the id-derived handle. */

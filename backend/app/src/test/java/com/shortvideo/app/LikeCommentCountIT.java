@@ -199,6 +199,23 @@ class LikeCommentCountIT extends AbstractDatabaseIT {
         assertThat(shownComments(video)).isZero();
     }
 
+    /** A viral comment has thousands of replies; a page of comments must not count them all. */
+    @Test
+    void theReplyCountStopsAtTheCap() {
+        String video = eligibleVideo();
+        CommentView top = social.comment(video, account(), "question");
+        jdbc.update(
+                "INSERT INTO social.comment (comment_id, video_id, account_id, body, created_at, parent_comment_id)"
+                        + " SELECT gen_random_uuid(), ?::uuid, gen_random_uuid(), 'r', now(), ?::uuid"
+                        + " FROM generate_series(1, 150)",
+                video,
+                top.commentId());
+
+        assertThat(social.listComments(video, null, 0).items())
+                .extracting(CommentView::replyCount)
+                .containsExactly(100L);
+    }
+
     @Test
     void aSweepRunningWhileLikesAndCommentsChangeNeitherLosesNorInventsOne() throws Exception {
         String video = eligibleVideo();

@@ -95,6 +95,19 @@ class SocialRepository {
             """;
 
     /**
+     * Where a reply count stops being counted. A viral comment has thousands of replies and every
+     * reader of the page would have them counted again; a client shows "99+" at this value.
+     */
+    static final int REPLY_COUNT_CAP = 100;
+
+    /** The live replies of the comment aliased {@code c}, counted up to {@link #REPLY_COUNT_CAP}. */
+    private static final String REPLY_COUNT = """
+            (SELECT count(*) FROM (SELECT 1 FROM social.comment r
+                                    WHERE r.parent_comment_id = c.comment_id AND r.deleted_at IS NULL
+                                    LIMIT %d) capped) AS reply_count
+            """.formatted(REPLY_COUNT_CAP);
+
+    /**
      * One page of top-level comments, newest first, each with the count of its
      * own live replies.
      *
@@ -111,14 +124,13 @@ class SocialRepository {
     private static final String LIST_COMMENTS = """
             SELECT c.comment_id, c.video_id, c.account_id, c.body, c.created_at,
                    c.mentioned_account_ids, c.mentioned_handles,
-                   (SELECT count(*) FROM social.comment r
-                     WHERE r.parent_comment_id = c.comment_id AND r.deleted_at IS NULL) AS reply_count
+                   %s
             FROM social.comment c
             WHERE c.video_id = ? AND c.parent_comment_id IS NULL AND c.deleted_at IS NULL
               AND (?::timestamptz IS NULL OR (c.created_at, c.comment_id) < (?::timestamptz, ?::uuid))
             ORDER BY c.created_at DESC, c.comment_id DESC
             LIMIT ?
-            """;
+            """.formatted(REPLY_COUNT);
 
     private static final String LIST_REPLIES = """
             SELECT comment_id, video_id, account_id, body, created_at, parent_comment_id,
