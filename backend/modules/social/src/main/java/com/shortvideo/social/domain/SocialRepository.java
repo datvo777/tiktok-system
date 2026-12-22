@@ -179,6 +179,12 @@ class SocialRepository {
             WHERE comment_id = ? AND video_id = ? AND parent_comment_id IS NULL AND deleted_at IS NULL
             """;
 
+    /**
+     * The same check for a reply about to be written, holding the parent until it commits: a
+     * removal of the parent waits, and then takes the reply with it.
+     */
+    private static final String LOCK_TOP_LEVEL_COMMENT_AUTHOR = TOP_LEVEL_COMMENT_AUTHOR + "FOR SHARE";
+
     private static final String COUNTS = """
             SELECT
                 (SELECT count(*) FROM social.video_like WHERE video_id = ?) AS like_count,
@@ -667,10 +673,12 @@ class SocialRepository {
         UUID actor = UUID.fromString(actorAccountId);
         UUID id = UUID.fromString(commentId);
         List<Boolean> byOwner = new ArrayList<>();
+        // The comment first: this waits for replies still being written to it, so the statement
+        // below sees them (see LOCK_TOP_LEVEL_COMMENT_AUTHOR).
+        byOwner.addAll(jdbc.query(SOFT_DELETE_COMMENT, (rs, rowNum) -> rs.getBoolean(1), now, actor, id));
         if (cascadeToReplies) {
             byOwner.addAll(jdbc.query(SOFT_DELETE_REPLIES, (rs, rowNum) -> rs.getBoolean(1), now, actor, id));
         }
-        byOwner.addAll(jdbc.query(SOFT_DELETE_COMMENT, (rs, rowNum) -> rs.getBoolean(1), now, actor, id));
         if (!byOwner.isEmpty()) {
             // The comment and, for a top-level one, the replies that went with it.
             addToEngagementSlot(UUID.fromString(videoId), 0, -byOwner.size());
@@ -705,6 +713,17 @@ class SocialRepository {
         return jdbc
                 .query(
                         TOP_LEVEL_COMMENT_AUTHOR,
+                        (rs, rowNum) -> rs.getString("account_id"),
+                        UUID.fromString(commentId),
+                        UUID.fromString(videoId))
+                .stream()
+                .findFirst();
+    }
+
+    Optional<String> lockTopLevelCommentAuthor(String commentId, String videoId) {
+        return jdbc
+                .query(
+                        LOCK_TOP_LEVEL_COMMENT_AUTHOR,
                         (rs, rowNum) -> rs.getString("account_id"),
                         UUID.fromString(commentId),
                         UUID.fromString(videoId))

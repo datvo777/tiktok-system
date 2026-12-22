@@ -329,7 +329,7 @@ class SocialServiceTest {
     void aCommentAndAReplyEachAddOneToTheCommentCount() {
         videoIsEligible();
         String parentId = UUID.randomUUID().toString();
-        when(repository.topLevelCommentAuthor(parentId, videoId)).thenReturn(Optional.of(ownerId));
+        when(repository.lockTopLevelCommentAuthor(parentId, videoId)).thenReturn(Optional.of(ownerId));
         when(repository.addComment(eq(videoId), eq(viewerId), anyString(), any(), any(), eq(false)))
                 .thenAnswer(i -> new CommentView(
                         UUID.randomUUID().toString(), videoId, viewerId, i.getArgument(2), Instant.now(), null, 0, List.of()));
@@ -444,7 +444,7 @@ class SocialServiceTest {
         videoIsEligible();
         String parentId = UUID.randomUUID().toString();
         String otherParent = UUID.randomUUID().toString();
-        when(repository.topLevelCommentAuthor(otherParent, videoId)).thenReturn(Optional.of(ownerId));
+        when(repository.lockTopLevelCommentAuthor(otherParent, videoId)).thenReturn(Optional.of(ownerId));
         when(repository.addCommentOnce(any(), any(), any(), any(), any(), anyBoolean(), eq("k1"))).thenReturn(Optional.empty());
         when(repository.findCommentByKey(viewerId, "k1")).thenReturn(Optional.of(stored("r1", "hello", parentId)));
 

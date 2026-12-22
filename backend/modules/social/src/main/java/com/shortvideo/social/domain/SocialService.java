@@ -200,9 +200,10 @@ public class SocialService implements SocialDirectory {
     private CommentView addReply(
             String videoId, String parentCommentId, String accountId, String body, String idempotencyKey) {
         String videoOwnerId = requireEligible(videoId).creatorId();
-        // One query both validates the parent and yields the person to notify.
+        // One query both validates the parent and yields the person to notify. It also holds the
+        // parent, so this reply cannot slip past a removal of it.
         String parentAuthorId = repository
-                .topLevelCommentAuthor(parentCommentId, videoId)
+                .lockTopLevelCommentAuthor(parentCommentId, videoId)
                 .orElseThrow(() -> new SocialExceptions.CommentNotFound("No such comment on this video"));
 
         String key = normalizeKey(idempotencyKey);
