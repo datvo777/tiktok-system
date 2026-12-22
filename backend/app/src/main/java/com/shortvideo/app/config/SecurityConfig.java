@@ -173,6 +173,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/videos/*/poster").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/videos/*/counts").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/videos/*/comments").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/videos/*/comments/*").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/videos/*/comments/*/replies").permitAll()
                         // Minting a public playback session: the endpoint itself
                         // re-checks the full eligibility invariant and binds the

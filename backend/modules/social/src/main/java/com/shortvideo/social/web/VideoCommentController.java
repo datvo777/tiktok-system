@@ -56,6 +56,15 @@ public class VideoCommentController {
                 SocialDtos.CommentListResponse.from(socialService.listComments(videoId.toString(), cursor, limit)));
     }
 
+    /** Public like the list it is part of. */
+    @GetMapping("/{videoId}/comments/{commentId}")
+    @Operation(summary = "One comment or reply with the thread it belongs to, for a link to it")
+    public ResponseEntity<SocialDtos.CommentThreadResponse> commentThread(
+            @PathVariable UUID videoId, @PathVariable UUID commentId) {
+        return ResponseEntity.ok(SocialDtos.CommentThreadResponse.from(
+                socialService.commentThread(videoId.toString(), commentId.toString())));
+    }
+
     /**
      * Deletes a comment. Allowed to its author and to the owner of the video it
      * sits on; 404 either way for anything the caller may not touch, so comment

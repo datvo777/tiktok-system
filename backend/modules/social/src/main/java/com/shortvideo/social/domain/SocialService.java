@@ -314,6 +314,27 @@ public class SocialService implements SocialDirectory {
         return withAuthorNames(CommentPage.of(rows, size));
     }
 
+    /**
+     * One comment where it sits, which is what a notification links to: the top-level comment and,
+     * when the id names a reply, that reply after it. Without this a client would have to page
+     * through the whole list to find it.
+     */
+    @Transactional(readOnly = true)
+    public CommentPage commentThread(String videoId, String commentId) {
+        requireEligible(videoId);
+        CommentView found = liveComment(videoId, commentId);
+        List<CommentView> thread = found.parentCommentId() == null
+                ? List.of(found)
+                : List.of(liveComment(videoId, found.parentCommentId()), found);
+        return withAuthorNames(new CommentPage(thread, null, Map.of(), Map.of()));
+    }
+
+    private CommentView liveComment(String videoId, String commentId) {
+        return repository
+                .findLiveComment(videoId, commentId)
+                .orElseThrow(() -> new SocialExceptions.CommentNotFound("No such comment on this video"));
+    }
+
     private static int boundedPageSize(int requested) {
         if (requested <= 0) {
             return COMMENT_PAGE_SIZE;

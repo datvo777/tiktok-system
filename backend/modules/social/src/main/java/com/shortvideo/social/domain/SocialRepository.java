@@ -107,6 +107,15 @@ class SocialRepository {
                                     LIMIT %d) capped) AS reply_count
             """.formatted(REPLY_COUNT_CAP);
 
+    /** One live comment or reply on a video. */
+    private static final String FIND_LIVE_COMMENT = """
+            SELECT c.comment_id, c.video_id, c.account_id, c.body, c.created_at, c.parent_comment_id,
+                   c.mentioned_account_ids, c.mentioned_handles,
+                   %s
+            FROM social.comment c
+            WHERE c.comment_id = ? AND c.video_id = ? AND c.deleted_at IS NULL
+            """.formatted(REPLY_COUNT);
+
     /**
      * One page of top-level comments, newest first, each with the count of its
      * own live replies.
@@ -684,6 +693,25 @@ class SocialRepository {
             addToEngagementSlot(UUID.fromString(videoId), 0, -byOwner.size());
         }
         return new Hidden(byOwner.size(), (int) byOwner.stream().filter(owner -> !owner).count());
+    }
+
+    Optional<CommentView> findLiveComment(String videoId, String commentId) {
+        return jdbc
+                .query(
+                        FIND_LIVE_COMMENT,
+                        (rs, rowNum) -> new CommentView(
+                                rs.getString("comment_id"),
+                                rs.getString("video_id"),
+                                rs.getString("account_id"),
+                                rs.getString("body"),
+                                rs.getTimestamp("created_at").toInstant(),
+                                rs.getString("parent_comment_id"),
+                                rs.getLong("reply_count"),
+                                readMentions(rs)),
+                        UUID.fromString(commentId),
+                        UUID.fromString(videoId))
+                .stream()
+                .findFirst();
     }
 
     List<CommentView> listReplies(String commentId, CommentCursor cursor, int limit) {

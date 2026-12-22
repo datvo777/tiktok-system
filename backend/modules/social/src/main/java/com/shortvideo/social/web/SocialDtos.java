@@ -90,6 +90,14 @@ public final class SocialDtos {
         }
     }
 
+    /** @param reply null when the comment asked for is itself top-level. */
+    public record CommentThreadResponse(CommentResponse comment, CommentResponse reply) {
+        public static CommentThreadResponse from(SocialService.CommentPage thread) {
+            List<CommentResponse> items = CommentListResponse.from(thread).items();
+            return new CommentThreadResponse(items.get(0), items.size() > 1 ? items.get(1) : null);
+        }
+    }
+
     public record VideoCountsResponse(
             long likeCount, long commentCount, long shareCount, long viewCount, boolean liked) {
         public static VideoCountsResponse from(VideoCountsView view) {
