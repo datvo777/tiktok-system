@@ -36,9 +36,11 @@ import org.springframework.scheduling.annotation.Scheduled;
  * <p>Throughput comes from putting many aggregates in flight at once; one aggregate's events are
  * sent one at a time, each waiting for its acknowledgement, which is what keeps them in order. Measured
  * locally that is about 2,000 events/s across many aggregates but about 125/s for a single one, so a
- * producer that emits many events under one aggregate id would be limited to that. None does today
- * (social events use a fresh id each, the others carry a few per aggregate); if one is added, either
- * give its events distinct ids or decide that type does not need per-aggregate ordering.
+ * producer that emits many events under one aggregate id would be limited to that. The one that can is
+ * a comment thread, whose events share its top-level comment's id (other social events use a fresh id
+ * each, and the rest carry a few per aggregate); replies to one thread at more than that rate would
+ * queue. For another such producer, either give its events distinct ids or decide that type does not
+ * need per-aggregate ordering.
  *
  * <p>A batch is processed within its lease: no round starts unless it can finish inside it,
  * and what is left is handed back un-sent. Otherwise a slow broker could let the lease lapse

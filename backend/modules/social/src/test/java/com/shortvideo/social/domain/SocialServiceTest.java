@@ -1,5 +1,6 @@
 package com.shortvideo.social.domain;
 
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
@@ -368,8 +369,34 @@ class SocialServiceTest {
         service.deleteComment(videoId, commentId, viewerId);
 
         List<EventEnvelope<?>> events = emitted();
-        assertThat(events).hasSize(1);
+        assertThat(events).extracting(EventEnvelope::eventType)
+                .containsExactly(EventTypes.SOCIAL_VIDEO_ENGAGEMENT_CHANGED, EventTypes.SOCIAL_COMMENT_DELETED);
         assertThat(change(events.get(0))).isEqualTo(new SocialEvents.EngagementChanged(videoId, 0, -3));
+        assertThat(events.get(1).aggregateId()).isEqualTo(commentId);
+    }
+
+    /** One key per thread, so the news of a removal cannot overtake the news of what it removed. */
+    @Test
+    void aReplyAndItsRemovalAreKeyedByTheCommentAboveIt() {
+        videoIsEligible();
+        String parentId = UUID.randomUUID().toString();
+        String replyId = UUID.randomUUID().toString();
+        when(repository.lockTopLevelCommentAuthor(parentId, videoId)).thenReturn(Optional.of(ownerId));
+        when(repository.addComment(eq(videoId), eq(viewerId), anyString(), eq(parentId), any(), eq(false)))
+                .thenReturn(new CommentView(replyId, videoId, viewerId, "hello", Instant.now(), parentId, 0, List.of()));
+        when(repository.findForDelete(replyId))
+                .thenReturn(Optional.of(new SocialRepository.CommentOwnership(replyId, videoId, viewerId, parentId)));
+        when(repository.softDeleteComment(videoId, replyId, viewerId, false)).thenReturn(new SocialRepository.Hidden(1, 1));
+
+        service.reply(videoId, parentId, viewerId, "hello");
+        service.deleteComment(videoId, replyId, viewerId);
+
+        assertThat(emitted())
+                .filteredOn(e -> !e.eventType().equals(EventTypes.SOCIAL_VIDEO_ENGAGEMENT_CHANGED))
+                .extracting(EventEnvelope::eventType, EventEnvelope::aggregateId)
+                .containsExactly(
+                        tuple(EventTypes.SOCIAL_COMMENT_REPLIED, parentId),
+                        tuple(EventTypes.SOCIAL_COMMENT_DELETED, parentId));
     }
 
     @Test

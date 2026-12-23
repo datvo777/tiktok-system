@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -176,6 +177,7 @@ public class SocialService implements SocialDirectory {
         }
         append(
                 EventTypes.SOCIAL_VIDEO_COMMENTED,
+                comment.commentId(),
                 new SocialEvents.VideoCommented(videoId, accountId, videoOwnerId, comment.commentId()));
         return comment;
     }
@@ -217,6 +219,7 @@ public class SocialService implements SocialDirectory {
         }
         append(
                 EventTypes.SOCIAL_COMMENT_REPLIED,
+                parentCommentId,
                 new SocialEvents.CommentReplied(
                         videoId, accountId, parentAuthorId, videoOwnerId, parentCommentId, reply.commentId()));
         return reply;
@@ -375,6 +378,20 @@ public class SocialService implements SocialDirectory {
         if (hidden.ranked() > 0) {
             appendEngagement(videoId, 0, -hidden.ranked());
         }
+        if (hidden.total() > 0) {
+            append(
+                    EventTypes.SOCIAL_COMMENT_DELETED,
+                    threadOf(comment.commentId(), comment.parentCommentId()),
+                    new SocialEvents.CommentDeleted(videoId, comment.commentId()));
+        }
+    }
+
+    /**
+     * The key a comment's events share: its top-level comment. A removal then cannot overtake the
+     * news of what it removed, whether that was the comment itself or a reply under it.
+     */
+    private static String threadOf(String commentId, String parentCommentId) {
+        return parentCommentId == null ? commentId : parentCommentId;
     }
 
     /**
@@ -535,7 +552,7 @@ public class SocialService implements SocialDirectory {
      * The feed's count table is brought up to date from this event rather than here, so a like
      * of a viral video does not queue behind every other like of it on one row's lock.
      *
-     * <p>Each event gets a fresh aggregate id like every other social event, because the relay
+     * <p>Each event gets a fresh aggregate id, because the relay
      * sends one aggregate's events strictly one at a time; keying these by video would cap the
      * most-liked video at about a hundred changes a second. Order does not matter: deltas add.
      */
@@ -546,13 +563,23 @@ public class SocialService implements SocialDirectory {
     }
 
     private void append(String eventType, Object payload) {
+        append(eventType, UUID.randomUUID().toString(), payload);
+    }
+
+    /**
+     * @param aggregateId events sharing one are published in the order they were written. A comment
+     *     thread's events share one (see {@link #threadOf}).
+     */
+    private void append(String eventType, String aggregateId, Object payload) {
         outboxWriter.append(new EventEnvelope<>(
                 UUID.randomUUID(),
                 eventType,
                 1,
                 AggregateTypes.SOCIAL,
-                UUID.randomUUID().toString(),
-                Instant.now().toEpochMilli(),
+                aggregateId,
+                // Only has to be unique per aggregate (the outbox enforces that), and two replies to
+                // one thread can fall in the same millisecond. Nothing orders social events by it.
+                ThreadLocalRandom.current().nextLong(1L << 53),
                 Instant.now(),
                 PRODUCER,
                 MODULE,

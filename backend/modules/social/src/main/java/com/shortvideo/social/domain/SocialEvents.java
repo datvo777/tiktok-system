@@ -25,6 +25,12 @@ public final class SocialEvents {
             String parentCommentId,
             String commentId) {}
 
+    /**
+     * A comment or reply was removed. For a top-level comment its replies went with it, and are
+     * not listed: a consumer that cares holds the parent id of what it kept.
+     */
+    public record CommentDeleted(String videoId, String commentId) {}
+
     public record VideoLiked(String videoId, String likerId, String videoOwnerId) {}
 
     public record CreatorFollowed(String followerId, String followeeId) {}

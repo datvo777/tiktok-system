@@ -67,6 +67,7 @@ public final class EventTypes {
      * which silently killed every comment thread.
      */
     public static final String SOCIAL_COMMENT_REPLIED = "social.comment.replied";
+    public static final String SOCIAL_COMMENT_DELETED = "social.comment.deleted";
 
     /**
      * Emitted only on a first like — the insert is {@code ON CONFLICT DO NOTHING},
