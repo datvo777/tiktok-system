@@ -53,8 +53,33 @@ public class NotificationService {
     @Transactional
     public boolean create(
             String recipientAccountId, String type, String message, String relatedVideoId, String dedupeKey) {
+        return create(recipientAccountId, type, message, relatedVideoId, dedupeKey, null);
+    }
+
+    /**
+     * As {@link #create(String, String, String, String, String)}, for a notification about a comment.
+     * A comment that folds into the one under this key is still recorded against it, so that the
+     * notification stays for as long as any of them does. If that one had been withdrawn, it comes
+     * back pointing at this comment, without being announced again.
+     */
+    @Transactional
+    public boolean create(
+            String recipientAccountId,
+            String type,
+            String message,
+            String relatedVideoId,
+            String dedupeKey,
+            CommentReference comment) {
+        UUID commentId = comment == null ? null : toUuid(comment.commentId());
+        UUID parentCommentId = comment == null ? null : toUuid(comment.parentCommentId());
         UUID recipient = UUID.fromString(recipientAccountId);
         if (dedupeKey != null && repository.existsByRecipientAccountIdAndDedupeKey(recipient, dedupeKey)) {
+            if (commentId != null) {
+                repository.lockByDedupeKey(recipient, dedupeKey).ifPresent(existing -> {
+                    repository.addComment(existing, commentId, parentCommentId);
+                    repository.restoreRetracted(existing, commentId);
+                });
+            }
             return false;
         }
         NotificationEntity entity = new NotificationEntity(
@@ -64,7 +89,11 @@ public class NotificationService {
                 message,
                 relatedVideoId == null ? null : UUID.fromString(relatedVideoId),
                 dedupeKey);
+        entity.refersTo(commentId);
         NotificationEntity saved = repository.saveAndFlush(entity);
+        if (commentId != null) {
+            repository.addComment(saved.getNotificationId(), commentId, parentCommentId);
+        }
 
         var payload = new NotificationEvents.NotificationCreated(
                 saved.getNotificationId().toString(),
@@ -87,6 +116,25 @@ public class NotificationService {
                 null,
                 payload));
         return true;
+    }
+
+    /**
+     * Takes a removed comment, and the replies under it, off every notification. One that still
+     * stands for another comment moves to it; the rest are withdrawn.
+     */
+    @Transactional
+    public void retractForComment(String commentId) {
+        UUID removed = UUID.fromString(commentId);
+        List<UUID> affected = repository.lockAbout(removed);
+        if (affected.isEmpty()) {
+            return;
+        }
+        repository.removeComment(removed);
+        repository.repointOrRetract(affected, Instant.now());
+    }
+
+    private static UUID toUuid(String id) {
+        return id == null ? null : UUID.fromString(id);
     }
 
     @Transactional
@@ -136,7 +184,7 @@ public class NotificationService {
 
         NotificationCursors.Position position = NotificationCursors.decode(cursor);
         List<NotificationEntity> rows = position == null
-                ? repository.findByRecipientAccountIdOrderByCreatedAtDescNotificationIdDesc(recipient, window)
+                ? repository.findByRecipientAccountIdAndRetractedAtIsNullOrderByCreatedAtDescNotificationIdDesc(recipient, window)
                 : repository.findPageAfter(recipient, position.createdAt(), position.id(), window);
 
         boolean more = rows.size() > size;
@@ -154,10 +202,11 @@ public class NotificationService {
                                 e.getMessage(),
                                 e.getRelatedVideoId() == null ? null : e.getRelatedVideoId().toString(),
                                 e.isRead(),
-                                e.getCreatedAt()))
+                                e.getCreatedAt(),
+                                e.getRelatedCommentId() == null ? null : e.getRelatedCommentId().toString()))
                         .toList(),
                 next,
-                repository.countByRecipientAccountIdAndReadIsFalse(recipient));
+                repository.countByRecipientAccountIdAndReadIsFalseAndRetractedAtIsNull(recipient));
     }
 
     /** One page, the cursor that continues it, and the account-wide unread total. */

@@ -2,6 +2,7 @@ package com.shortvideo.notification.domain;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,7 +13,7 @@ import org.springframework.data.repository.query.Param;
 interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UUID> {
 
     /** First page: newest first, bounded. */
-    List<NotificationEntity> findByRecipientAccountIdOrderByCreatedAtDescNotificationIdDesc(
+    List<NotificationEntity> findByRecipientAccountIdAndRetractedAtIsNullOrderByCreatedAtDescNotificationIdDesc(
             UUID recipientAccountId, Pageable pageable);
 
     /**
@@ -24,6 +25,7 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
     @Query("""
             SELECT n FROM NotificationEntity n
             WHERE n.recipientAccountId = :recipientId
+              AND n.retractedAt IS NULL
               AND (n.createdAt < :cursorCreatedAt
                    OR (n.createdAt = :cursorCreatedAt AND n.notificationId < :cursorId))
             ORDER BY n.createdAt DESC, n.notificationId DESC
@@ -46,10 +48,82 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
      * @return how many rows were actually updated.
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("UPDATE NotificationEntity n SET n.read = true WHERE n.recipientAccountId = :recipientId AND n.read = false")
+    @Query("""
+            UPDATE NotificationEntity n SET n.read = true
+            WHERE n.recipientAccountId = :recipientId AND n.read = false AND n.retractedAt IS NULL
+            """)
     int markAllRead(@Param("recipientId") UUID recipientAccountId);
 
     boolean existsByRecipientAccountIdAndDedupeKey(UUID recipientAccountId, String dedupeKey);
 
-    long countByRecipientAccountIdAndReadIsFalse(UUID recipientAccountId);
+    long countByRecipientAccountIdAndReadIsFalseAndRetractedAtIsNull(UUID recipientAccountId);
+
+    /** Locks the row, so a removal and a new comment folding into it cannot miss each other. */
+    @Query(value = """
+            SELECT notification_id FROM notification.notification
+            WHERE recipient_account_id = :recipientId AND dedupe_key = :dedupeKey
+            FOR UPDATE
+            """, nativeQuery = true)
+    Optional<UUID> lockByDedupeKey(
+            @Param("recipientId") UUID recipientAccountId, @Param("dedupeKey") String dedupeKey);
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            INSERT INTO notification.notification_comment (notification_id, comment_id, parent_comment_id)
+            VALUES (:notificationId, :commentId, :parentCommentId)
+            ON CONFLICT DO NOTHING
+            """, nativeQuery = true)
+    void addComment(
+            @Param("notificationId") UUID notificationId,
+            @Param("commentId") UUID commentId,
+            @Param("parentCommentId") UUID parentCommentId);
+
+    /** Brings a withdrawn notification back, pointing at a newer comment under the same key. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE NotificationEntity n SET n.retractedAt = NULL, n.relatedCommentId = :commentId
+            WHERE n.notificationId = :notificationId AND n.retractedAt IS NOT NULL
+            """)
+    int restoreRetracted(@Param("notificationId") UUID notificationId, @Param("commentId") UUID commentId);
+
+    /**
+     * Locks every notification standing for this comment, or for a reply that went with it. In id
+     * order, so that two removals cannot deadlock.
+     */
+    @Query(value = """
+            SELECT n.notification_id FROM notification.notification n
+            WHERE n.notification_id IN (
+                SELECT c.notification_id FROM notification.notification_comment c
+                WHERE c.comment_id = :commentId OR c.parent_comment_id = :commentId)
+            ORDER BY n.notification_id
+            FOR UPDATE
+            """, nativeQuery = true)
+    List<UUID> lockAbout(@Param("commentId") UUID commentId);
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            DELETE FROM notification.notification_comment
+            WHERE comment_id = :commentId OR parent_comment_id = :commentId
+            """, nativeQuery = true)
+    void removeComment(@Param("commentId") UUID commentId);
+
+    /**
+     * After comments were taken off these: each opens on the oldest it still stands for, and one
+     * with none left is withdrawn.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+            UPDATE notification.notification n
+            SET related_comment_id = COALESCE(
+                    (SELECT c.comment_id FROM notification.notification_comment c
+                     WHERE c.notification_id = n.notification_id
+                     ORDER BY c.added_at, c.comment_id LIMIT 1),
+                    n.related_comment_id),
+                retracted_at = CASE
+                    WHEN EXISTS (SELECT 1 FROM notification.notification_comment c
+                                 WHERE c.notification_id = n.notification_id) THEN NULL
+                    ELSE CAST(:now AS timestamptz) END
+            WHERE n.notification_id IN (:notificationIds)
+            """, nativeQuery = true)
+    void repointOrRetract(@Param("notificationIds") List<UUID> notificationIds, @Param("now") Instant now);
 }

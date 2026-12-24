@@ -63,7 +63,8 @@ class SocialNotificationListener {
                                 "NEW_COMMENT",
                                 displayName(commenterId) + " commented on your video.",
                                 videoId,
-                                burstKey("comment", commenterId, videoId, envelope));
+                                burstKey("comment", commenterId, videoId, envelope),
+                                new CommentReference((String) p.get("commentId"), null));
                     }
                 }
                 case EventTypes.SOCIAL_COMMENT_REPLIED -> {
@@ -76,9 +77,13 @@ class SocialNotificationListener {
                                 "COMMENT_REPLY",
                                 displayName(replierId) + " replied to your comment.",
                                 (String) p.get("videoId"),
-                                burstKey("reply", replierId, (String) p.get("parentCommentId"), envelope));
+                                burstKey("reply", replierId, (String) p.get("parentCommentId"), envelope),
+                                new CommentReference(
+                                        (String) p.get("commentId"), (String) p.get("parentCommentId")));
                     }
                 }
+                case EventTypes.SOCIAL_COMMENT_DELETED ->
+                    notificationService.retractForComment((String) p.get("commentId"));
                 case EventTypes.SOCIAL_VIDEO_LIKED -> {
                     // The producer drops self-likes and repeat likes, but a like that is taken back
                     // and given again is a new event each time. One person liking one video is one

@@ -79,7 +79,7 @@ class SocialNotificationListenerTest {
         listener.onSocialEvent(eventAt(EventTypes.SOCIAL_VIDEO_COMMENTED, t.plusSeconds(600), commented));
 
         verify(notifications, org.mockito.Mockito.times(2))
-                .create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq(key));
+                .create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq(key), any());
     }
 
     @Test
@@ -99,10 +99,19 @@ class SocialNotificationListenerTest {
                 Map.of("videoId", "v1", "commenterId", "c2", "videoOwnerId", "o1")));
 
         long hour = t.getEpochSecond() / 3600;
-        verify(notifications).create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c1:v1:" + hour));
+        verify(notifications).create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c1:v1:" + hour), any());
         verify(notifications)
-                .create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c1:v1:" + (hour + 1)));
-        verify(notifications).create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c2:v1:" + hour));
+                .create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c1:v1:" + (hour + 1)), any());
+        verify(notifications).create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), eq("comment:c2:v1:" + hour), any());
+    }
+
+    @Test
+    void aRemovedCommentWithdrawsItsNotifications() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+
+        listener.onSocialEvent(event(EventTypes.SOCIAL_COMMENT_DELETED, Map.of("videoId", "v1", "commentId", "c9")));
+
+        verify(notifications).retractForComment("c9");
     }
 
     @Test
@@ -116,6 +125,7 @@ class SocialNotificationListenerTest {
                 Map.of("videoId", "v1", "replierId", "r1", "parentAuthorId", "a1", "parentCommentId", "pc1")));
 
         verify(notifications).create(
-                eq("a1"), eq("COMMENT_REPLY"), anyString(), eq("v1"), eq("reply:r1:pc1:" + t.getEpochSecond() / 3600));
+                eq("a1"), eq("COMMENT_REPLY"), anyString(), eq("v1"), eq("reply:r1:pc1:" + t.getEpochSecond() / 3600),
+                eq(new CommentReference(null, "pc1")));
     }
 }

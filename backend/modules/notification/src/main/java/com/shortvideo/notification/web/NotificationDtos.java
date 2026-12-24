@@ -22,7 +22,8 @@ public final class NotificationDtos {
     public record MarkAllReadResponse(int markedRead) {}
 
     public record NotificationResponse(
-            String notificationId, String type, String message, String relatedVideoId, boolean read, String createdAt) {
+            String notificationId, String type, String message, String relatedVideoId, boolean read, String createdAt,
+            String relatedCommentId) {
         public static NotificationResponse from(NotificationView view) {
             return new NotificationResponse(
                     view.notificationId(),
@@ -30,7 +31,8 @@ public final class NotificationDtos {
                     view.message(),
                     view.relatedVideoId(),
                     view.read(),
-                    view.createdAt().toString());
+                    view.createdAt().toString(),
+                    view.relatedCommentId());
         }
     }
 
