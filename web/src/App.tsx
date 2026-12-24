@@ -236,7 +236,7 @@ export function App() {
         {/* A creator profile opens over the feed rather than replacing it, so
             dismissing it returns the viewer to their scroll position. */}
         {route.view.kind === 'video' ? (
-          <VideoView videoId={route.view.videoId} />
+          <VideoView videoId={route.view.videoId} commentId={route.view.commentId} />
         ) : (
           <Feed />
         )}

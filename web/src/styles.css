@@ -2654,6 +2654,13 @@ textarea {
   gap: 0.65rem;
 }
 
+/* The comment a link pointed at. */
+.comment-row.is-highlighted {
+  padding: 0.5rem;
+  border-radius: 8px;
+  background: var(--brand-soft);
+}
+
 .comment-avatar {
   flex-shrink: 0;
 }

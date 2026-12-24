@@ -100,7 +100,7 @@ export function Notifications() {
                     className="notif-message notif-message-link"
                     onClick={() => {
                       if (!n.read) markRead.mutate(n.notificationId);
-                      navigate(videoPath(n.relatedVideoId as string));
+                      navigate(videoPath(n.relatedVideoId as string, n.relatedCommentId));
                     }}
                   >
                     {n.message}

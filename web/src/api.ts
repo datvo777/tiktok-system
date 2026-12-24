@@ -568,6 +568,19 @@ export async function listComments(videoId: string, cursor?: string | null): Pro
   return request(`/api/v1/videos/${videoId}/comments${query}`, (payload) => parseCommentPage('comments', payload));
 }
 
+const commentThreadSchema = s.object({
+  comment: commentSchema,
+  reply: s.nullable(commentSchema),
+});
+export type CommentThreadResponse = Infer<typeof commentThreadSchema>;
+
+/** One comment or reply with its thread, for opening a link to it. */
+export async function getCommentThread(videoId: string, commentId: string): Promise<CommentThreadResponse> {
+  return request(`/api/v1/videos/${videoId}/comments/${commentId}`, (payload) =>
+    commentThreadSchema.parse('comment thread', payload),
+  );
+}
+
 /** Allowed to the comment's author and to the owner of the video it sits on. */
 export async function deleteComment(videoId: string, commentId: string): Promise<void> {
   await requestNoContent(`/api/v1/videos/${videoId}/comments/${commentId}`, { method: 'DELETE' });
@@ -645,6 +658,7 @@ const notificationSchema = s.object({
   type: s.string,
   message: s.string,
   relatedVideoId: s.nullable(s.string),
+  relatedCommentId: s.nullable(s.string),
   read: s.boolean,
   createdAt: s.string,
 });

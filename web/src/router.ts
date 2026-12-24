@@ -22,6 +22,7 @@
  * <pre>
  *   /                        the feed
  *   /video/&lt;uuid&gt;            one video, the thing a share link points at
+ *   /video/…?comment=&lt;uuid&gt;  the same, opened at one of its comments
  *   /creator/&lt;uuid&gt;          a creator's profile
  *   …?sheet=search           any of the above, with a sheet open over it
  * </pre>
@@ -33,7 +34,7 @@ export type Sheet = 'upload' | 'search' | 'notifications' | 'account' | 'myVideo
 /** What the stage shows underneath any sheet. */
 export type View =
   | { kind: 'feed' }
-  | { kind: 'video'; videoId: string }
+  | { kind: 'video'; videoId: string; commentId?: string | undefined }
   | { kind: 'creator'; creatorId: string };
 
 export type Route = { view: View; sheet: Sheet | null };
@@ -96,7 +97,10 @@ export function parseRoute(url: URL): { route: Route; canonical: string | null }
   const [head, id] = segments;
   if (segments.length === 2 && id && UUID.test(id)) {
     if (head === 'video') {
-      return { route: { view: { kind: 'video', videoId: id.toLowerCase() }, sheet }, canonical: null };
+      const comment = url.searchParams.get('comment');
+      const view: View = { kind: 'video', videoId: id.toLowerCase() };
+      if (comment && UUID.test(comment)) view.commentId = comment.toLowerCase();
+      return { route: { view, sheet }, canonical: null };
     }
     if (head === 'creator') {
       return { route: { view: { kind: 'creator', creatorId: id.toLowerCase() }, sheet }, canonical: null };
@@ -115,11 +119,15 @@ export function toPath(route: Route): string {
       : route.view.kind === 'creator'
         ? `/creator/${route.view.creatorId}`
         : '/';
-  return route.sheet ? `${path}?sheet=${SHEET_SLUG[route.sheet]}` : path;
+  const query = new URLSearchParams();
+  if (route.view.kind === 'video' && route.view.commentId) query.set('comment', route.view.commentId);
+  if (route.sheet) query.set('sheet', SHEET_SLUG[route.sheet]);
+  const search = query.toString();
+  return search ? `${path}?${search}` : path;
 }
 
-export function videoPath(videoId: string): string {
-  return `/video/${videoId}`;
+export function videoPath(videoId: string, commentId?: string | null): string {
+  return commentId ? `/video/${videoId}?comment=${commentId}` : `/video/${videoId}`;
 }
 
 export function creatorPath(creatorId: string): string {

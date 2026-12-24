@@ -4,6 +4,7 @@ import {
   commentOnVideo,
   createPublicSession,
   deleteComment,
+  getCommentThread,
   followCreator,
   getCreatorProfile,
   getFeed,
@@ -49,7 +50,7 @@ import {
   VolumeOnIcon,
 } from './icons';
 import { Avatar, formatCount, formatHandle, relativeTime, splitMentions } from './ui';
-import { creatorPath, navigate, shareUrl } from './router';
+import { creatorPath, navigate, shareUrl, videoPath } from './router';
 import { useRequireAccount, useViewer } from './viewer';
 import { dedupeByVideoId, deriveFeedState, shouldPrefetch, slideCount } from './feedState';
 import { attachHls, detachHls } from './Upload';
@@ -94,7 +95,7 @@ function useMutedPreference(): [boolean, () => void] {
  * does, so every control on it behaves identically and there is no second
  * player to keep in step.
  */
-export function VideoView({ videoId }: { videoId: string }) {
+export function VideoView({ videoId, commentId }: { videoId: string; commentId?: string | undefined }) {
   const [muted, toggleMuted] = useMutedPreference();
 
   const item = useQuery({
@@ -127,7 +128,14 @@ export function VideoView({ videoId }: { videoId: string }) {
       )}
 
       {item.data && (
-        <FeedSlide item={item.data} isActive preload={false} muted={muted} onToggleMuted={toggleMuted} />
+        <FeedSlide
+          item={item.data}
+          isActive
+          preload={false}
+          muted={muted}
+          onToggleMuted={toggleMuted}
+          focusCommentId={commentId}
+        />
       )}
     </div>
   );
@@ -490,6 +498,7 @@ function FeedSlide({
   preload,
   muted,
   onToggleMuted,
+  focusCommentId,
 }: {
   item: FeedItem;
   isActive: boolean;
@@ -502,6 +511,8 @@ function FeedSlide({
   preload: boolean;
   muted: boolean;
   onToggleMuted: () => void;
+  /** A comment the URL points at: the sheet opens with its thread on top. */
+  focusCommentId?: string | undefined;
 }) {
   const { viewerId, promptSignIn } = useViewer();
   const requireAccount = useRequireAccount();
@@ -510,6 +521,9 @@ function FeedSlide({
   const [progress, setProgress] = useState(0);
   const [commentOpen, setCommentOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  useEffect(() => {
+    if (focusCommentId) setCommentOpen(true);
+  }, [focusCommentId]);
   const [reportOpen, setReportOpen] = useState(false);
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -786,7 +800,23 @@ function FeedSlide({
     enabled: commentOpen,
   });
 
-  const commentRows = comments.data?.pages.flatMap((p) => p.items) ?? [];
+  const focused = useQuery({
+    queryKey: ['comment-thread', item.videoId, focusCommentId],
+    queryFn: () => getCommentThread(item.videoId, focusCommentId as string),
+    enabled: commentOpen && focusCommentId !== undefined,
+    retry: false,
+  });
+  // A refetch that fails keeps the old data; a removed comment must not stay on screen with it.
+  const focusedThread = focusCommentId && !focused.isError ? focused.data : undefined;
+  const commentRows = (comments.data?.pages.flatMap((p) => p.items) ?? []).filter(
+    (c) => c.commentId !== focusedThread?.comment.commentId,
+  );
+
+  function closeComments() {
+    setCommentOpen(false);
+    // Or the URL would go on pointing at a comment that is no longer on screen.
+    if (focusCommentId) navigate(videoPath(item.videoId), { replace: true });
+  }
 
   const submitComment = useMutation({
     mutationFn: () => commentOnVideo(item.videoId, comment),
@@ -1122,7 +1152,7 @@ function FeedSlide({
       )}
 
       {commentOpen && (
-        <Sheet title="Comments" onClose={() => setCommentOpen(false)}>
+        <Sheet title="Comments" onClose={closeComments}>
           {!viewerId && (
             <div className="callout" style={{ marginBottom: '0.85rem' }}>
               <p style={{ marginTop: 0 }}>Sign in to join the conversation.</p>
@@ -1162,7 +1192,25 @@ function FeedSlide({
             {comments.isError && (
               <div className="status-line is-error">{(comments.error as Error).message}</div>
             )}
-            {!comments.isPending && commentRows.length === 0 && (
+            {focusCommentId && focused.isError && (
+              <div className="comment-list-state">
+                {focused.error instanceof ApiError && focused.error.status === 404
+                  ? 'That comment is no longer available.'
+                  : (focused.error as Error).message}
+              </div>
+            )}
+            {focusedThread && (
+              <CommentThread
+                key={focusCommentId}
+                videoId={item.videoId}
+                comment={focusedThread.comment}
+                focusedReply={focusedThread.reply}
+                highlighted={focusedThread.reply === null}
+                viewerId={viewerId}
+                videoOwnerId={item.creatorId}
+              />
+            )}
+            {!comments.isPending && !focusedThread && commentRows.length === 0 && (
               <div className="comment-list-state">No comments yet. Be the first to say something.</div>
             )}
             {commentRows.map((c) => (
@@ -1204,12 +1252,17 @@ function CommentThread({
   comment,
   viewerId,
   videoOwnerId,
+  focusedReply = null,
+  highlighted = false,
 }: {
   videoId: string;
   comment: CommentResponse;
   /** Null when signed out, which is why no delete control appears. */
   viewerId: string | null;
   videoOwnerId: string;
+  /** A linked reply, shown until the whole list of replies is opened. */
+  focusedReply?: CommentResponse | null;
+  highlighted?: boolean;
 }) {
   const [repliesOpen, setRepliesOpen] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
@@ -1235,6 +1288,7 @@ function CommentThread({
       setRepliesOpen(true);
       void queryClient.invalidateQueries({ queryKey: ['replies', videoId, comment.commentId] });
       void queryClient.invalidateQueries({ queryKey: ['comments', videoId] });
+      void queryClient.invalidateQueries({ queryKey: ['comment-thread', videoId] });
       void queryClient.invalidateQueries({ queryKey: ['counts', videoId] });
     },
   });
@@ -1244,6 +1298,7 @@ function CommentThread({
       <CommentRow
         videoId={videoId}
         comment={comment}
+        highlighted={highlighted}
         viewerId={viewerId}
         videoOwnerId={videoOwnerId}
         actions={
@@ -1286,6 +1341,18 @@ function CommentThread({
         )}
         {submitReply.isError && (
           <div className="status-line is-error">{(submitReply.error as Error).message}</div>
+        )}
+
+        {!repliesOpen && focusedReply && (
+          <div className="comment-replies">
+            <CommentRow
+              videoId={videoId}
+              comment={focusedReply}
+              highlighted
+              viewerId={viewerId}
+              videoOwnerId={videoOwnerId}
+            />
+          </div>
         )}
 
         {repliesOpen && (
@@ -1339,10 +1406,12 @@ function CommentRow({
   viewerId,
   videoOwnerId,
   actions,
+  highlighted = false,
   children,
 }: {
   videoId: string;
   comment: CommentResponse;
+  highlighted?: boolean;
   viewerId: string | null;
   videoOwnerId: string;
   actions?: React.ReactNode;
@@ -1360,6 +1429,7 @@ function CommentRow({
     mutationFn: () => deleteComment(videoId, comment.commentId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['comments', videoId] });
+      void queryClient.invalidateQueries({ queryKey: ['comment-thread', videoId] });
       void queryClient.invalidateQueries({ queryKey: ['counts', videoId] });
       if (comment.parentCommentId) {
         void queryClient.invalidateQueries({ queryKey: ['replies', videoId, comment.parentCommentId] });
@@ -1368,7 +1438,7 @@ function CommentRow({
   });
 
   return (
-    <div className="comment-row">
+    <div className={highlighted ? 'comment-row is-highlighted' : 'comment-row'}>
       <Avatar seed={comment.accountId} label={comment.authorDisplayName ?? undefined} size="sm" className="comment-avatar" />
       <div className="comment-row-body">
         <span className="comment-row-author">

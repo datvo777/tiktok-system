@@ -17,6 +17,13 @@ describe('parseRoute', () => {
     expect(parse(`/video/${VIDEO}`).route.view).toEqual({ kind: 'video', videoId: VIDEO });
   });
 
+  it('reads the comment a video link points at, and keeps it when a sheet opens over it', () => {
+    const comment = '1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d';
+    const { route } = parse(videoPath(VIDEO, comment));
+    expect(route.view).toEqual({ kind: 'video', videoId: VIDEO, commentId: comment });
+    expect(toPath({ ...route, sheet: 'search' })).toBe(`/video/${VIDEO}?comment=${comment}&sheet=search`);
+  });
+
   it('reads a creator path', () => {
     expect(parse(`/creator/${CREATOR}`).route.view).toEqual({ kind: 'creator', creatorId: CREATOR });
   });
