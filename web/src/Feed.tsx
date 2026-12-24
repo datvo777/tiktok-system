@@ -1223,19 +1223,63 @@ function FeedSlide({
               />
             ))}
             {comments.hasNextPage && (
-              <button
-                className="btn-ghost btn-sm comment-more"
-                disabled={comments.isFetchingNextPage}
-                onClick={() => void comments.fetchNextPage()}
-              >
-                {comments.isFetchingNextPage ? 'Loading…' : 'Load more comments'}
-              </button>
+              <LoadMoreComments
+                // Off while anything is loading: asking for the next page would cancel a refetch,
+                // and after a failure it is the viewer's to ask again, not the scroll's.
+                auto={!comments.isFetching && !comments.isFetchNextPageError}
+                loading={comments.isFetchingNextPage}
+                failed={comments.isFetchNextPageError}
+                onLoad={() => void comments.fetchNextPage()}
+              />
             )}
           </div>
         </Sheet>
       )}
 
     </div>
+  );
+}
+
+/**
+ * The foot of the comment list: loads the next page as it comes near, and stays a button for
+ * when that fails. Replies keep a plain button, so that opening a long thread does not run on
+ * and push the comments after it out of reach.
+ */
+function LoadMoreComments({
+  auto,
+  loading,
+  failed,
+  onLoad,
+}: {
+  auto: boolean;
+  loading: boolean;
+  failed: boolean;
+  onLoad: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const load = useRef(onLoad);
+  load.current = onLoad;
+
+  useEffect(() => {
+    const button = ref.current;
+    if (!auto || !button) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        observer.disconnect();
+        load.current();
+      },
+      // The sheet is what scrolls; a margin on the page would not reach inside it.
+      { root: button.closest('.sheet-body'), rootMargin: '0px 0px 200px 0px' },
+    );
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [auto]);
+
+  return (
+    <button ref={ref} className="btn-ghost btn-sm comment-more" disabled={loading} onClick={onLoad}>
+      {loading ? 'Loading…' : failed ? 'Could not load more. Try again' : 'Load more comments'}
+    </button>
   );
 }
 
