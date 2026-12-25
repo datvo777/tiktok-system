@@ -1290,6 +1290,8 @@ function LoadMoreComments({
   );
 }
 
+const REPLIES_POLL_MS = 15_000;
+
 /**
  * One top-level comment and, on request, its replies.
  *
@@ -1328,6 +1330,8 @@ function CommentThread({
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     enabled: repliesOpen,
+    // Nothing pushes other people's replies here, so an open thread asks again.
+    refetchInterval: REPLIES_POLL_MS,
   });
 
   const replyRows = replies.data?.pages.flatMap((p) => p.items) ?? [];
