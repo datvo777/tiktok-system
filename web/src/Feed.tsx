@@ -51,6 +51,7 @@ import {
 } from './icons';
 import { Avatar, formatCount, formatHandle, relativeTime, splitMentions } from './ui';
 import { creatorPath, navigate, shareUrl, videoPath } from './router';
+import { createSubmitKeys } from './idempotency';
 import { useRequireAccount, useViewer } from './viewer';
 import { dedupeByVideoId, deriveFeedState, shouldPrefetch, slideCount } from './feedState';
 import { attachHls, detachHls } from './Upload';
@@ -526,6 +527,7 @@ function FeedSlide({
   }, [focusCommentId]);
   const [reportOpen, setReportOpen] = useState(false);
   const [comment, setComment] = useState('');
+  const [commentKeys] = useState(() => createSubmitKeys());
   const [error, setError] = useState<string | null>(null);
   const [shareNote, setShareNote] = useState<string | null>(null);
   // Bumped on every double-tap so the burst element remounts and its
@@ -819,8 +821,13 @@ function FeedSlide({
   }
 
   const submitComment = useMutation({
-    mutationFn: () => commentOnVideo(item.videoId, comment),
+    mutationFn: () => commentOnVideo(item.videoId, comment, commentKeys.keyFor(comment)),
+    onError: (error) => {
+      // The key names a comment that has since been removed: the next send is a new one.
+      if (error instanceof ApiError && error.status === 409) commentKeys.reset();
+    },
     onSuccess: () => {
+      commentKeys.reset();
       setComment('');
       void queryClient.invalidateQueries({ queryKey: ['comments', item.videoId] });
       void queryClient.invalidateQueries({ queryKey: ['counts', item.videoId] });
@@ -1311,6 +1318,7 @@ function CommentThread({
   const [repliesOpen, setRepliesOpen] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
+  const [replyKeys] = useState(() => createSubmitKeys());
   const queryClient = useQueryClient();
 
   const replies = useInfiniteQuery({
@@ -1325,8 +1333,12 @@ function CommentThread({
   const replyRows = replies.data?.pages.flatMap((p) => p.items) ?? [];
 
   const submitReply = useMutation({
-    mutationFn: () => replyToComment(videoId, comment.commentId, replyText),
+    mutationFn: () => replyToComment(videoId, comment.commentId, replyText, replyKeys.keyFor(replyText)),
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) replyKeys.reset();
+    },
     onSuccess: () => {
+      replyKeys.reset();
       setReplyText('');
       setReplyOpen(false);
       setRepliesOpen(true);

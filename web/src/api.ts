@@ -559,8 +559,18 @@ function parseCommentPage(context: string, payload: unknown): CommentPage {
   return commentPageSchema.parse(context, payload);
 }
 
-export async function commentOnVideo(videoId: string, body: string): Promise<CommentResponse> {
-  return request(`/api/v1/videos/${videoId}/comments`, (payload) => parseComment('comment', payload), jsonBody({ body }));
+/** A retry under the same key returns the comment already posted. */
+function commentPost(body: string, idempotencyKey: string): RequestInit {
+  const init = jsonBody({ body });
+  return { ...init, headers: { ...init.headers, 'Idempotency-Key': idempotencyKey } };
+}
+
+export async function commentOnVideo(videoId: string, body: string, idempotencyKey: string): Promise<CommentResponse> {
+  return request(
+    `/api/v1/videos/${videoId}/comments`,
+    (payload) => parseComment('comment', payload),
+    commentPost(body, idempotencyKey),
+  );
 }
 
 export async function listComments(videoId: string, cursor?: string | null): Promise<CommentPage> {
@@ -586,11 +596,16 @@ export async function deleteComment(videoId: string, commentId: string): Promise
   await requestNoContent(`/api/v1/videos/${videoId}/comments/${commentId}`, { method: 'DELETE' });
 }
 
-export async function replyToComment(videoId: string, commentId: string, body: string): Promise<CommentResponse> {
+export async function replyToComment(
+  videoId: string,
+  commentId: string,
+  body: string,
+  idempotencyKey: string,
+): Promise<CommentResponse> {
   return request(
     `/api/v1/videos/${videoId}/comments/${commentId}/replies`,
     (payload) => parseComment('reply', payload),
-    jsonBody({ body }),
+    commentPost(body, idempotencyKey),
   );
 }
 
