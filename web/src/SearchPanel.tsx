@@ -4,7 +4,7 @@ import { createPublicSession, getVideoCounts, posterUrl, search, type SearchHit 
 import { Sheet } from './App';
 import { ChevronRightIcon, CloseIcon, CommentIcon, HeartIcon, PlayIcon, SearchIcon } from './icons';
 import { attachHls, detachHls } from './Upload';
-import { Avatar, avatarHue, formatHandle, relativeTime } from './ui';
+import { Avatar, avatarHue, formatHandle, isSubmitEnter, relativeTime } from './ui';
 
 type Tab = 'all' | 'videos' | 'creators';
 
@@ -166,7 +166,7 @@ export function SearchPanel() {
     } else if (e.key === 'ArrowUp' && rows.length) {
       e.preventDefault();
       setActive((i) => (i - 1 + rows.length) % rows.length);
-    } else if (e.key === 'Enter') {
+    } else if (isSubmitEnter(e)) {
       e.preventDefault();
       if (rows.length) openRow(active);
       else runNow(query);

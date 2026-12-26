@@ -49,7 +49,7 @@ import {
   VolumeOffIcon,
   VolumeOnIcon,
 } from './icons';
-import { Avatar, formatCount, formatHandle, relativeTime, splitMentions } from './ui';
+import { Avatar, formatCount, formatHandle, isSubmitEnter, relativeTime, splitMentions } from './ui';
 import { creatorPath, navigate, shareUrl, videoPath } from './router';
 import { createSubmitKeys } from './idempotency';
 import { useRequireAccount, useViewer } from './viewer';
@@ -1178,7 +1178,7 @@ function FeedSlide({
               maxLength={500}
               onChange={(e) => setComment(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && comment.trim() && !submitComment.isPending) submitComment.mutate();
+                if (isSubmitEnter(e) && comment.trim() && !submitComment.isPending) submitComment.mutate();
               }}
             />
             <button
@@ -1387,7 +1387,7 @@ function CommentThread({
               maxLength={500}
               onChange={(e) => setReplyText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && replyText.trim() && !submitReply.isPending) submitReply.mutate();
+                if (isSubmitEnter(e) && replyText.trim() && !submitReply.isPending) submitReply.mutate();
               }}
             />
             <button

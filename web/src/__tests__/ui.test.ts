@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { avatarHue, formatCount, formatHandle, relativeTime, splitMentions } from '../ui';
+import { avatarHue, formatCount, formatHandle, isSubmitEnter, relativeTime, splitMentions } from '../ui';
 
 describe('formatCount', () => {
   it('keeps counts under a thousand exact', () => {
@@ -108,5 +108,23 @@ describe('splitMentions', () => {
       { text: ' and ' },
       { text: '@linh_99', accountId: 'acc-2' },
     ]);
+  });
+});
+
+describe('isSubmitEnter', () => {
+  const press = (key: string, isComposing = false, keyCode = 13) => ({
+    key,
+    nativeEvent: { isComposing, keyCode },
+  });
+
+  it('sends on a plain Enter only', () => {
+    expect(isSubmitEnter(press('Enter'))).toBe(true);
+    expect(isSubmitEnter(press('a', false, 65))).toBe(false);
+  });
+
+  it('leaves an Enter that ends a composition to the input method', () => {
+    expect(isSubmitEnter(press('Enter', true, 229))).toBe(false);
+    // Safari: composition has already ended when the key arrives.
+    expect(isSubmitEnter(press('Enter', false, 229))).toBe(false);
   });
 });

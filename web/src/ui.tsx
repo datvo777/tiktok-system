@@ -102,6 +102,18 @@ export function splitMentions(
 }
 
 /** 1200 -> "1.2K": count labels have room for four characters, not four digits. */
+/**
+ * Whether this Enter is meant to send, and not to end what an input method is still composing (a
+ * Vietnamese or CJK keyboard). Safari reports that one after composition has ended, so it is only
+ * recognisable by the legacy key code 229.
+ */
+export function isSubmitEnter(e: {
+  key: string;
+  nativeEvent: { isComposing: boolean; keyCode: number };
+}): boolean {
+  return e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229;
+}
+
 export function formatCount(value: number): string {
   if (value < 1000) return String(value);
   if (value < 1_000_000) return `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)}K`.replace('.0', '');
