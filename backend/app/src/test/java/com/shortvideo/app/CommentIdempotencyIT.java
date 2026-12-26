@@ -7,6 +7,7 @@ import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.social.domain.CommentView;
 import com.shortvideo.social.domain.SocialExceptions;
 import com.shortvideo.social.domain.SocialService;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,11 +31,14 @@ class CommentIdempotencyIT extends AbstractDatabaseIT {
 
     @Autowired SocialService social;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MeterRegistry meters;
 
     @Test
     void aRetryWithTheSameKeyReturnsTheFirstCommentAndAddsNothing() {
         String video = eligibleVideo();
         String author = account();
+
+        double replaysBefore = meters.counter("social.comment.replayed", "kind", "comment").count();
 
         CommentView first = social.comment(video, author, "hello", "key-1");
         CommentView retry = social.comment(video, author, "hello", "key-1");
@@ -42,6 +46,8 @@ class CommentIdempotencyIT extends AbstractDatabaseIT {
         assertThat(retry.commentId()).isEqualTo(first.commentId());
         assertThat(rows(video)).isEqualTo(1);
         assertThat(events(EventTypes.SOCIAL_VIDEO_COMMENTED, video)).isEqualTo(1);
+        assertThat(meters.counter("social.comment.replayed", "kind", "comment").count() - replaysBefore)
+                .isEqualTo(1);
     }
 
     @Test

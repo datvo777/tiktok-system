@@ -64,7 +64,7 @@ class SocialWriteRateLimiterTest {
         var outbox = mock(OutboxWriter.class);
         var rateLimiter = mock(SocialWriteRateLimiter.class);
         var service = new SocialService(
-                repository, eligibility, accounts, outbox, mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction());
+                repository, eligibility, accounts, outbox, mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         String account = UUID.randomUUID().toString();
         String target = UUID.randomUUID().toString();
         doThrow(new SocialExceptions.WriteRateLimited(WINDOW)).when(rateLimiter).checkAllowed(any(), any());
@@ -98,7 +98,7 @@ class SocialWriteRateLimiterTest {
         var eligibility = mock(EligibilityDirectory.class);
         var service = new SocialService(
                 mock(SocialRepository.class), eligibility, mock(AccountDirectory.class), mock(OutboxWriter.class),
-                mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction());
+                mock(CommentRateLimiter.class), rateLimiter, mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
 
         service.unlike(UUID.randomUUID().toString(), UUID.randomUUID().toString());
         service.unfollow(UUID.randomUUID().toString(), UUID.randomUUID().toString());

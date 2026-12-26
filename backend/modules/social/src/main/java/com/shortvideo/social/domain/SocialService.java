@@ -14,6 +14,7 @@ import com.shortvideo.shared.outbox.OutboxWriter;
 import com.shortvideo.social.api.EngagementCounts;
 import com.shortvideo.social.api.SocialCounts;
 import com.shortvideo.social.api.SocialDirectory;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -44,6 +45,7 @@ public class SocialService implements SocialDirectory {
     private final SocialWriteRateLimiter writeRateLimiter;
     private final DurableRevocationReader revocationReader;
     private final TransactionOperations transactions;
+    private final MeterRegistry meters;
 
     /**
      * The rate-limited writes open their transaction through {@code transactions}, after the limit
@@ -58,7 +60,8 @@ public class SocialService implements SocialDirectory {
             CommentRateLimiter commentRateLimiter,
             SocialWriteRateLimiter writeRateLimiter,
             DurableRevocationReader revocationReader,
-            TransactionOperations transactions) {
+            TransactionOperations transactions,
+            MeterRegistry meters) {
         this.repository = repository;
         this.eligibilityDirectory = eligibilityDirectory;
         this.accountDirectory = accountDirectory;
@@ -67,6 +70,7 @@ public class SocialService implements SocialDirectory {
         this.writeRateLimiter = writeRateLimiter;
         this.revocationReader = revocationReader;
         this.transactions = transactions;
+        this.meters = meters;
     }
 
     /**
@@ -262,13 +266,17 @@ public class SocialService implements SocialDirectory {
      */
     private CommentView replayOf(
             String accountId, String key, String videoId, String body, String parentCommentId) {
-        return repository
+        CommentView original = repository
                 .findCommentByKey(accountId, key)
                 .filter(c -> c.videoId().equals(videoId)
                         && c.body().equals(body)
                         && Objects.equals(c.parentCommentId(), parentCommentId))
                 .orElseThrow(() -> new SocialExceptions.IdempotencyKeyConflict(
                         "This Idempotency-Key belongs to a different or removed comment; use a new key"));
+        // A replay answers 201 like the first post, so the HTTP metrics cannot tell them apart.
+        meters.counter("social.comment.replayed", "kind", parentCommentId == null ? "comment" : "reply")
+                .increment();
+        return original;
     }
 
     private static String normalizeKey(String key) {
