@@ -76,7 +76,9 @@ class CommentsRateLimitIT extends AbstractDatabaseIT {
         assertThat(refusedList.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
         assertThat(refusedList.getHeaders().getFirst("Retry-After")).isEqualTo("60");
         assertThat(refusedThread.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(refusedThread.getHeaders().getFirst("Retry-After")).isEqualTo("60");
         assertThat(refusedReplies.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(refusedReplies.getHeaders().getFirst("Retry-After")).isEqualTo("60");
         // Counts uses its own bucket and stays reachable.
         assertThat(rest.getForEntity(url("/api/v1/videos/" + video + "/counts"), String.class)
                         .getStatusCode())
