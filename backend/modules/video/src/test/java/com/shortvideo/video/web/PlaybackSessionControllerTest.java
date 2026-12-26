@@ -17,7 +17,7 @@ import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import com.shortvideo.shared.security.ClientIpResolver;
 import com.shortvideo.shared.security.DeviceIdentity;
@@ -141,11 +141,11 @@ class PlaybackSessionControllerTest {
 
     @Test
     void aRevokedVideoOrCreatorIsRefusedWithoutSayingSo() {
-        when(reader.isActive(RevocationSubjects.VIDEO, videoId.toString())).thenReturn(true);
+        when(reader.isActive(RevocationSubject.VIDEO, videoId.toString())).thenReturn(true);
         assertRefused();
 
-        when(reader.isActive(RevocationSubjects.VIDEO, videoId.toString())).thenReturn(false);
-        when(cache.isDenied(RevocationSubjects.ACCOUNT, creator)).thenReturn(true);
+        when(reader.isActive(RevocationSubject.VIDEO, videoId.toString())).thenReturn(false);
+        when(cache.isDenied(RevocationSubject.ACCOUNT, creator)).thenReturn(true);
         assertRefused();
 
         assertThat(counted("refused", "video_revoked")).isEqualTo(1);

@@ -14,7 +14,7 @@ import com.shortvideo.shared.outbox.OutboxWriter;
 import com.shortvideo.shared.revocation.DurableRevocationWriter;
 import com.shortvideo.shared.revocation.RevocationClearCommand;
 import com.shortvideo.shared.revocation.RevocationCommand;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.video.api.AssetLifecycleState;
 import com.shortvideo.video.api.ProcessingState;
 import com.shortvideo.video.api.VideoDraft;
@@ -70,7 +70,7 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
     private static final int MAX_TIMEOUT_ATTEMPTS = 2;
 
     /** Revocation source type for admin lifecycle holds (quarantine/removal — brief section 16). */
-    public static final String LIFECYCLE_SOURCE = com.shortvideo.shared.revocation.RevocationSources.LIFECYCLE;
+    public static final com.shortvideo.shared.revocation.RevocationSource LIFECYCLE_SOURCE = com.shortvideo.shared.revocation.RevocationSource.LIFECYCLE;
 
     private final VideoJpaRepository repository;
     private final SupersededAssetJpaRepository supersededAssetRepository;
@@ -489,7 +489,7 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
         VideoEntity saved = repository.saveAndFlush(video);
         appendLifecycleSnapshotEvent(saved);
         revocationWriter.activate(new RevocationCommand(
-                RevocationSubjects.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, saved.getAggregateVersion(), reason));
+                RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, saved.getAggregateVersion(), reason));
         auditRecorder.record(AdminAction.of(
                 actorAccountId, AuditActions.VIDEO_QUARANTINED, AuditTargets.VIDEO, videoId, reason));
     }
@@ -524,7 +524,7 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
             VideoEntity saved = repository.saveAndFlush(fresh);
             appendLifecycleSnapshotEvent(saved);
             revocationWriter.clear(new RevocationClearCommand(
-                    RevocationSubjects.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, previousVersion));
+                    RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, previousVersion));
             // Inside the lambda so the audit row shares this transaction, as it
             // does everywhere else — a restore that rolls back must not leave a
             // record claiming it happened.
@@ -588,7 +588,7 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
         VideoEntity saved = repository.saveAndFlush(video);
         appendLifecycleSnapshotEvent(saved);
         revocationWriter.activate(new RevocationCommand(
-                RevocationSubjects.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, saved.getAggregateVersion(), reason));
+                RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, saved.getAggregateVersion(), reason));
         if (saved.getProcessingVersion() != null) {
             supersededAssetRepository.saveAndFlush(new SupersededAssetEntity(
                     saved.getVideoId(), saved.getProcessingVersion(), saved.getMasterPlaylistKey(), saved.getVariantPlaylists()));

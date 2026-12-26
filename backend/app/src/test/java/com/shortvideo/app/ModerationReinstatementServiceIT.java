@@ -9,8 +9,8 @@ import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.DurableRevocationWriter;
 import com.shortvideo.shared.revocation.RevocationCommand;
 import com.shortvideo.shared.revocation.RevocationConflictException;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,13 +68,13 @@ class ModerationReinstatementServiceIT extends AbstractDatabaseIT {
     void reinstatingLiftsTheModerationBlockButNotAHoldPlacedBesideIt() {
         String video = rejectedVideo();
         transaction.executeWithoutResult(s -> writer.activate(
-                new RevocationCommand(RevocationSubjects.VIDEO, video, RevocationSources.LIFECYCLE, 1, "quarantined")));
-        assertThat(reader.activeSources(RevocationSubjects.VIDEO, video))
-                .containsExactlyInAnyOrder(RevocationSources.MODERATION, RevocationSources.LIFECYCLE);
+                new RevocationCommand(RevocationSubject.VIDEO, video, RevocationSource.LIFECYCLE, 1, "quarantined")));
+        assertThat(reader.activeSources(RevocationSubject.VIDEO, video))
+                .containsExactlyInAnyOrder(RevocationSource.MODERATION, RevocationSource.LIFECYCLE);
 
         moderation.approve(video, ModerationService.SYSTEM_ACTOR);
 
-        assertThat(reader.activeSources(RevocationSubjects.VIDEO, video)).containsExactly(RevocationSources.LIFECYCLE);
+        assertThat(reader.activeSources(RevocationSubject.VIDEO, video)).containsExactly(RevocationSource.LIFECYCLE);
     }
 
     /** The guard compares against the version the block was set at, so a second rejection must move it. */
@@ -82,14 +82,14 @@ class ModerationReinstatementServiceIT extends AbstractDatabaseIT {
     void aVideoRejectedAgainAfterBeingReinstatedCanBeReinstatedAgain() {
         String video = rejectedVideo();
         moderation.approve(video, ModerationService.SYSTEM_ACTOR);
-        assertThat(reader.isActive(RevocationSubjects.VIDEO, video)).isFalse();
+        assertThat(reader.isActive(RevocationSubject.VIDEO, video)).isFalse();
 
         reject(video);
-        assertThat(reader.isActive(RevocationSubjects.VIDEO, video)).isTrue();
+        assertThat(reader.isActive(RevocationSubject.VIDEO, video)).isTrue();
         moderation.approve(video, ModerationService.SYSTEM_ACTOR);
 
         assertThat(state(video)).isEqualTo("REINSTATED");
-        assertThat(reader.isActive(RevocationSubjects.VIDEO, video)).isFalse();
+        assertThat(reader.isActive(RevocationSubject.VIDEO, video)).isFalse();
         assertThat(auditRows(video, "video.reinstated")).isEqualTo(2);
     }
 
@@ -108,7 +108,7 @@ class ModerationReinstatementServiceIT extends AbstractDatabaseIT {
                 .isInstanceOf(RevocationConflictException.class);
 
         assertThat(state(video)).isEqualTo("REJECTED");
-        assertThat(reader.isActive(RevocationSubjects.VIDEO, video)).isTrue();
+        assertThat(reader.isActive(RevocationSubject.VIDEO, video)).isTrue();
         assertThat(auditRows(video, "video.reinstated")).isZero();
     }
 }

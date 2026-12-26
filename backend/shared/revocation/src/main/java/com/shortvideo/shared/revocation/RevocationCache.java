@@ -36,9 +36,9 @@ public class RevocationCache {
     }
 
     /** @return true only when Redis is reachable and reports an active restriction. */
-    public boolean isDenied(String subjectType, String subjectId) {
+    public boolean isDenied(RevocationSubject subjectType, String subjectId) {
         try {
-            Long size = redis.opsForHash().size(key(subjectType, subjectId));
+            Long size = redis.opsForHash().size(key(subjectType.name(), subjectId));
             return size != null && size > 0;
         } catch (RuntimeException e) {
             // Redis is an acceleration path only: an outage here is not a deny
@@ -48,10 +48,10 @@ public class RevocationCache {
     }
 
     /** The restrictive sources Redis reports as active; empty when there are none or Redis cannot answer. */
-    public Set<String> activeSources(String subjectType, String subjectId) {
+    public Set<RevocationSource> activeSources(RevocationSubject subjectType, String subjectId) {
         try {
-            Set<Object> fields = redis.opsForHash().keys(key(subjectType, subjectId));
-            return fields.stream().map(Object::toString).collect(java.util.stream.Collectors.toUnmodifiableSet());
+            Set<Object> fields = redis.opsForHash().keys(key(subjectType.name(), subjectId));
+            return fields.stream().map(field -> RevocationSource.fromStoredValue(field.toString())).collect(java.util.stream.Collectors.toUnmodifiableSet());
         } catch (RuntimeException e) {
             // As in isDenied: an outage is not a deny signal, it just leaves the durable check to decide.
             return Set.of();

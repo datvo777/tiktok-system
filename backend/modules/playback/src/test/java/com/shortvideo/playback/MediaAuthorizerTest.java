@@ -9,8 +9,8 @@ import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import com.shortvideo.shared.security.DeviceIdentity;
 import com.shortvideo.shared.security.JwtAuthenticationFilter;
@@ -108,7 +108,7 @@ class MediaAuthorizerTest {
                         DurabilityState.DURABLE, lifecycle, LegalServingState.CLEAR, 1)));
     }
 
-    private void revokedFor(String subjectType, String subjectId, String... sources) {
+    private void revokedFor(RevocationSubject subjectType, String subjectId, RevocationSource... sources) {
         when(revocationCache.isDenied(subjectType, subjectId)).thenReturn(true);
         when(revocationCache.activeSources(subjectType, subjectId)).thenReturn(Set.of(sources));
         when(revocationReader.isActive(subjectType, subjectId)).thenReturn(true);
@@ -138,12 +138,12 @@ class MediaAuthorizerTest {
     @Test
     void aModeratorMayWatchARejectedVideoButAnythingElseRecordedAgainstItStillBlocks() {
         aVideoOwnedBySomeoneElse(AssetLifecycleState.REJECTED_RETAINED);
-        revokedFor(RevocationSubjects.VIDEO, VIDEO_ID, RevocationSources.MODERATION);
+        revokedFor(RevocationSubject.VIDEO, VIDEO_ID, RevocationSource.MODERATION);
 
         assertThatCode(() -> authorizer.authorize(requestWithModeratorPreviewCookie(), key, viewerWith("MODERATOR")))
                 .doesNotThrowAnyException();
 
-        revokedFor(RevocationSubjects.VIDEO, VIDEO_ID, RevocationSources.MODERATION, RevocationSources.LIFECYCLE);
+        revokedFor(RevocationSubject.VIDEO, VIDEO_ID, RevocationSource.MODERATION, RevocationSource.LIFECYCLE);
         assertThatThrownBy(() -> authorizer.authorize(requestWithModeratorPreviewCookie(), key, viewerWith("MODERATOR")))
                 .isInstanceOf(MediaAuthorizationException.Forbidden.class);
     }

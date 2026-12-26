@@ -1,7 +1,7 @@
 package com.shortvideo.shared.security;
 
 import com.shortvideo.shared.revocation.RevocationCache;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import java.time.Instant;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -43,7 +43,7 @@ public class SessionRevalidator {
      */
     public boolean isStillEntitled(String accountId, Instant issuedAt) {
         try {
-            if (revocationCache.isDenied(RevocationSubjects.ACCOUNT, accountId)) {
+            if (revocationCache.isDenied(RevocationSubject.ACCOUNT, accountId)) {
                 return false;
             }
             Optional<Instant> changedAt = credentialFreshnessCache.get(accountId);

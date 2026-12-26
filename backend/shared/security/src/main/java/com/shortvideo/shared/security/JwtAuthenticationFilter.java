@@ -2,7 +2,7 @@ package com.shortvideo.shared.security;
 
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -148,8 +148,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return null;
         }
         try {
-            if (revocationCache.isDenied(RevocationSubjects.ACCOUNT, account.accountId())
-                    || revocationReader.isActive(RevocationSubjects.ACCOUNT, account.accountId())) {
+            if (revocationCache.isDenied(RevocationSubject.ACCOUNT, account.accountId())
+                    || revocationReader.isActive(RevocationSubject.ACCOUNT, account.accountId())) {
                 log.debug("Rejected token for revoked account on {}", request.getRequestURI());
                 return null;
             }

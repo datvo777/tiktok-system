@@ -9,10 +9,10 @@ package com.shortvideo.shared.revocation;
  */
 public interface DurableRevocationReader {
 
-    boolean isActive(String subjectType, String subjectId);
+    boolean isActive(RevocationSubject subjectType, String subjectId);
 
     /** The sources with an active revocation on this subject, so a caller can look past some of them. */
-    java.util.Set<String> activeSources(String subjectType, String subjectId);
+    java.util.Set<RevocationSource> activeSources(RevocationSubject subjectType, String subjectId);
 
     /**
      * Batched form of {@link #isActive} for callers ranking or filtering a whole
@@ -25,5 +25,5 @@ public interface DurableRevocationReader {
      *
      * @return the subset of {@code subjectIds} with an active revocation.
      */
-    java.util.Set<String> activeAmong(String subjectType, java.util.Collection<String> subjectIds);
+    java.util.Set<String> activeAmong(RevocationSubject subjectType, java.util.Collection<String> subjectIds);
 }

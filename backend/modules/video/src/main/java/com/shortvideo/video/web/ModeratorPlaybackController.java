@@ -8,8 +8,8 @@ import com.shortvideo.shared.audit.AuditTargets;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
 import com.shortvideo.shared.revocation.RevocationChecks;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import com.shortvideo.shared.security.Roles;
 import com.shortvideo.shared.security.PlaybackCookies;
@@ -85,8 +85,8 @@ public class ModeratorPlaybackController {
             throw new VideoExceptions.VideoNotReady("Video is not ready for preview");
         }
 
-        requireNotRevoked(RevocationSubjects.VIDEO, video.videoId());
-        requireNotRevoked(RevocationSubjects.ACCOUNT, video.ownerAccountId());
+        requireNotRevoked(RevocationSubject.VIDEO, video.videoId());
+        requireNotRevoked(RevocationSubject.ACCOUNT, video.ownerAccountId());
 
         // Before the session exists: an access that cannot be attributed is not one to allow.
         auditRecorder.record(
@@ -102,13 +102,13 @@ public class ModeratorPlaybackController {
                         videoId.toString(), processingVersion, PlaybackMode.MODERATOR_PREVIEW, issued.expiresAt()));
     }
 
-    private void requireNotRevoked(String subjectType, String subjectId) {
+    private void requireNotRevoked(RevocationSubject subjectType, String subjectId) {
         boolean denied = RevocationChecks.isBlockedExcept(
                 revocationCache,
                 revocationReader,
                 subjectType,
                 subjectId,
-                RevocationSources.ignoredByStaffPreview(subjectType));
+                RevocationSource.ignoredByStaffPreview(subjectType));
         if (denied) {
             throw new VideoExceptions.VideoNotReady("Playback is currently restricted");
         }

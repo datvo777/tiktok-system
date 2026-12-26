@@ -16,7 +16,7 @@ import com.shortvideo.shared.outbox.OutboxWriter;
 import com.shortvideo.shared.revocation.DurableRevocationWriter;
 import com.shortvideo.shared.revocation.RevocationClearCommand;
 import com.shortvideo.shared.revocation.RevocationCommand;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.util.List;
@@ -34,7 +34,7 @@ public class ModerationService implements ModerationDirectory, ModerationBackfil
     private static final String MODULE = "moderation";
 
     /** Revocation source type for a moderation rejection (brief section 16). */
-    public static final String REJECTION_SOURCE = com.shortvideo.shared.revocation.RevocationSources.MODERATION;
+    public static final com.shortvideo.shared.revocation.RevocationSource REJECTION_SOURCE = com.shortvideo.shared.revocation.RevocationSource.MODERATION;
 
     /**
      * Recorded as the actor on an automated approval, so the audit trail can
@@ -247,7 +247,7 @@ public class ModerationService implements ModerationDirectory, ModerationBackfil
 
         if (wasRejected) {
             revocationWriter.clear(new RevocationClearCommand(
-                    RevocationSubjects.VIDEO, saved.getVideoId().toString(), REJECTION_SOURCE, previousVersion));
+                    RevocationSubject.VIDEO, saved.getVideoId().toString(), REJECTION_SOURCE, previousVersion));
         }
 
         auditRecorder.record(AdminAction.of(
@@ -282,7 +282,7 @@ public class ModerationService implements ModerationDirectory, ModerationBackfil
         // there is no policy to carry here.
         append(saved, EventTypes.VIDEO_MODERATION_REINSTATED, null, null);
         revocationWriter.clear(new RevocationClearCommand(
-                RevocationSubjects.VIDEO, saved.getVideoId().toString(), REJECTION_SOURCE, previousVersion));
+                RevocationSubject.VIDEO, saved.getVideoId().toString(), REJECTION_SOURCE, previousVersion));
         return true;
     }
 
@@ -361,7 +361,7 @@ public class ModerationService implements ModerationDirectory, ModerationBackfil
                 : policyCategory.name() + ": " + reason;
 
         revocationWriter.activate(new RevocationCommand(
-                RevocationSubjects.VIDEO,
+                RevocationSubject.VIDEO,
                 saved.getVideoId().toString(),
                 REJECTION_SOURCE,
                 saved.getAggregateVersion(),

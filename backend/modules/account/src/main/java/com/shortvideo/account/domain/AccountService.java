@@ -14,7 +14,7 @@ import com.shortvideo.shared.outbox.OutboxWriter;
 import com.shortvideo.shared.revocation.DurableRevocationWriter;
 import com.shortvideo.shared.revocation.RevocationClearCommand;
 import com.shortvideo.shared.revocation.RevocationCommand;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.security.CredentialFreshnessCache;
 import com.shortvideo.shared.security.RoleParser;
 import java.time.Instant;
@@ -53,7 +53,7 @@ public class AccountService implements AccountDirectory {
             "$2a$10$7EqJtq98hPqEX7fNZaFWoOa8Nnhz1kFPqTBGvE0Y9WQ0v3wq1nJ8u";
 
     /** Revocation source type for an account suspension (brief section 16). */
-    private static final String SUSPENSION_SOURCE = com.shortvideo.shared.revocation.RevocationSources.ACCOUNT_SUSPENSION;
+    private static final com.shortvideo.shared.revocation.RevocationSource SUSPENSION_SOURCE = com.shortvideo.shared.revocation.RevocationSource.ACCOUNT_SUSPENSION;
 
     private final AccountJpaRepository repository;
     private final PasswordEncoder passwordEncoder;
@@ -184,10 +184,10 @@ public class AccountService implements AccountDirectory {
         // brief section 16); permissive changes may clear only their own source.
         if (next == AccountState.ACTIVE) {
             revocationWriter.clear(new RevocationClearCommand(
-                    RevocationSubjects.ACCOUNT, saved.getAccountId().toString(), SUSPENSION_SOURCE, previousVersion));
+                    RevocationSubject.ACCOUNT, saved.getAccountId().toString(), SUSPENSION_SOURCE, previousVersion));
         } else {
             revocationWriter.activate(new RevocationCommand(
-                    RevocationSubjects.ACCOUNT,
+                    RevocationSubject.ACCOUNT,
                     saved.getAccountId().toString(),
                     SUSPENSION_SOURCE,
                     saved.getAggregateVersion(),

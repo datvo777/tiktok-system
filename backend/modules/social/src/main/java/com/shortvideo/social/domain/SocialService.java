@@ -6,7 +6,7 @@ import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.events.AggregateTypes;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
@@ -377,7 +377,7 @@ public class SocialService implements SocialDirectory {
      * written, the revocation record is asked on each read, as search and the feed do.
      */
     private boolean isSuspended(String accountId) {
-        return revocationReader.isActive(RevocationSubjects.ACCOUNT, accountId);
+        return revocationReader.isActive(RevocationSubject.ACCOUNT, accountId);
     }
 
     /** Applied after the cursor is taken, so a page can be short, or empty, and still have a next one. */
@@ -386,7 +386,7 @@ public class SocialService implements SocialDirectory {
             return page;
         }
         Set<String> suspended = revocationReader.activeAmong(
-                RevocationSubjects.ACCOUNT,
+                RevocationSubject.ACCOUNT,
                 page.items().stream().map(CommentView::accountId).distinct().toList());
         if (suspended.isEmpty()) {
             return page;
@@ -598,8 +598,8 @@ public class SocialService implements SocialDirectory {
                         throw new SocialExceptions.VideoNotEligible("Video is not available");
                     }
                 };
-        if (revocationReader.isActive(RevocationSubjects.VIDEO, videoId)
-                || revocationReader.isActive(RevocationSubjects.ACCOUNT, video.creatorId())) {
+        if (revocationReader.isActive(RevocationSubject.VIDEO, videoId)
+                || revocationReader.isActive(RevocationSubject.ACCOUNT, video.creatorId())) {
             log.debug("Social action on video {} refused: an active revocation", videoId);
             throw new SocialExceptions.VideoNotEligible("Video is not available");
         }

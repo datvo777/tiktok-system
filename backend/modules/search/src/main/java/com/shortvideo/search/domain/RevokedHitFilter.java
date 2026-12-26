@@ -1,7 +1,7 @@
 package com.shortvideo.search.domain;
 
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,15 +23,15 @@ public class RevokedHitFilter {
     }
 
     public boolean isCreatorRevoked(String creatorId) {
-        return revocationReader.isActive(RevocationSubjects.ACCOUNT, creatorId);
+        return revocationReader.isActive(RevocationSubject.ACCOUNT, creatorId);
     }
 
     public List<Map<String, Object>> withoutRevoked(List<Map<String, Object>> hits) {
         if (hits.isEmpty()) {
             return hits;
         }
-        Set<String> videos = revocationReader.activeAmong(RevocationSubjects.VIDEO, values(hits, "videoId"));
-        Set<String> creators = revocationReader.activeAmong(RevocationSubjects.ACCOUNT, values(hits, "creatorId"));
+        Set<String> videos = revocationReader.activeAmong(RevocationSubject.VIDEO, values(hits, "videoId"));
+        Set<String> creators = revocationReader.activeAmong(RevocationSubject.ACCOUNT, values(hits, "creatorId"));
         return hits.stream()
                 .filter(hit -> !videos.contains((String) hit.get("videoId"))
                         && !creators.contains((String) hit.get("creatorId")))

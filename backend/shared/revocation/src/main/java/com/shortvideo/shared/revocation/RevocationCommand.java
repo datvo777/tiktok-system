@@ -9,4 +9,4 @@ package com.shortvideo.shared.revocation;
  * from a different domain (Rule 10).
  */
 public record RevocationCommand(
-        String subjectType, String subjectId, String sourceType, long sourceVersion, String reason) {}
+        RevocationSubject subjectType, String subjectId, RevocationSource sourceType, long sourceVersion, String reason) {}

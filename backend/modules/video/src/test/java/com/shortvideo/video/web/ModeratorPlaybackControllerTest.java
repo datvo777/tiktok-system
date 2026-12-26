@@ -15,8 +15,8 @@ import com.shortvideo.shared.audit.AdminActionRecorder;
 import com.shortvideo.shared.audit.AuditActions;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import com.shortvideo.shared.security.PlaybackCookies;
 import com.shortvideo.shared.security.PlaybackTokenService;
@@ -63,7 +63,7 @@ class ModeratorPlaybackControllerTest {
     }
 
     /** Both the Redis fast path and the durable record report the same active sources. */
-    private void revoked(String subjectType, String subjectId, String... sources) {
+    private void revoked(RevocationSubject subjectType, String subjectId, RevocationSource... sources) {
         when(cache.activeSources(subjectType, subjectId)).thenReturn(Set.of(sources));
         when(reader.activeSources(subjectType, subjectId)).thenReturn(Set.of(sources));
     }
@@ -84,7 +84,7 @@ class ModeratorPlaybackControllerTest {
     @Test
     void aRejectedVideoRetainedForAppealCanBeWatchedDespiteItsRejection() {
         video(AssetLifecycleState.REJECTED_RETAINED, ProcessingState.READY);
-        revoked(RevocationSubjects.VIDEO, videoId.toString(), RevocationSources.MODERATION);
+        revoked(RevocationSubject.VIDEO, videoId.toString(), RevocationSource.MODERATION);
 
         var response = controller.moderatorPreview(videoId, caller);
 
@@ -94,7 +94,7 @@ class ModeratorPlaybackControllerTest {
     @Test
     void aSuspendedAccountsVideoCanBeWatchedToInvestigateIt() {
         video(AssetLifecycleState.ACTIVE, ProcessingState.READY);
-        revoked(RevocationSubjects.ACCOUNT, owner, RevocationSources.ACCOUNT_SUSPENSION);
+        revoked(RevocationSubject.ACCOUNT, owner, RevocationSource.ACCOUNT_SUSPENSION);
 
         assertThat(controller.moderatorPreview(videoId, caller).getStatusCode().is2xxSuccessful()).isTrue();
     }
@@ -102,7 +102,7 @@ class ModeratorPlaybackControllerTest {
     @Test
     void aLifecycleHoldStillBlocksStaffAndNothingIsIssuedOrAudited() {
         video(AssetLifecycleState.ACTIVE, ProcessingState.READY);
-        revoked(RevocationSubjects.VIDEO, videoId.toString(), RevocationSources.LIFECYCLE);
+        revoked(RevocationSubject.VIDEO, videoId.toString(), RevocationSource.LIFECYCLE);
 
         assertThatThrownBy(() -> controller.moderatorPreview(videoId, caller))
                 .isInstanceOf(VideoExceptions.VideoNotReady.class);
@@ -115,7 +115,7 @@ class ModeratorPlaybackControllerTest {
     @Test
     void aSourceStaffAreNotMeantToLookPastStillBlocksEvenAlongsideARejection() {
         video(AssetLifecycleState.REJECTED_RETAINED, ProcessingState.READY);
-        revoked(RevocationSubjects.VIDEO, videoId.toString(), RevocationSources.MODERATION, "LEGAL_HOLD");
+        revoked(RevocationSubject.VIDEO, videoId.toString(), RevocationSource.MODERATION, RevocationSource.UNKNOWN);
 
         assertThatThrownBy(() -> controller.moderatorPreview(videoId, caller))
                 .isInstanceOf(VideoExceptions.VideoNotReady.class);

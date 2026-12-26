@@ -6,8 +6,8 @@ import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
 import com.shortvideo.shared.revocation.RevocationChecks;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import com.shortvideo.shared.security.DeviceIdentity;
 import com.shortvideo.shared.security.InvalidTokenException;
@@ -112,10 +112,10 @@ class MediaAuthorizer {
             }
 
             // A moderator preview looks past the decisions staff are there to review (see
-            // RevocationSources.ignoredByStaffPreview); every other mode is blocked by any source.
+            // RevocationSource.ignoredByStaffPreview); every other mode is blocked by any source.
             boolean staffPreview = PlaybackMode.MODERATOR_PREVIEW.equals(claims.mode());
-            requireNotRevoked(RevocationSubjects.VIDEO, key.videoId(), staffPreview);
-            requireNotRevoked(RevocationSubjects.ACCOUNT, video.ownerAccountId(), staffPreview);
+            requireNotRevoked(RevocationSubject.VIDEO, key.videoId(), staffPreview);
+            requireNotRevoked(RevocationSubject.ACCOUNT, video.ownerAccountId(), staffPreview);
 
             if (PlaybackMode.OWNER_PREVIEW.equals(claims.mode())) {
                 authorizeOwnerPreview(video, viewer, key.processingVersion());
@@ -217,7 +217,7 @@ class MediaAuthorizer {
         }
     }
 
-    private void requireNotRevoked(String subjectType, String subjectId, boolean staffPreview) {
+    private void requireNotRevoked(RevocationSubject subjectType, String subjectId, boolean staffPreview) {
         Timer.Sample sample = Timer.start(meterRegistry);
         boolean denied;
         try {
@@ -226,14 +226,14 @@ class MediaAuthorizer {
                     revocationReader,
                     subjectType,
                     subjectId,
-                    staffPreview ? RevocationSources.ignoredByStaffPreview(subjectType) : java.util.Set.of());
+                    staffPreview ? RevocationSource.ignoredByStaffPreview(subjectType) : java.util.Set.of());
         } finally {
             // A builder per call: Timer.Builder.tag() mutates the builder, so one shared between concurrent
             // requests could register a timer under another request's subject_type.
             sample.stop(Timer.builder("media.revocation_check")
                     .description("Latency of the durable revocation check on the media authorization path")
                     .publishPercentileHistogram()
-                    .tag("subject_type", subjectType)
+                    .tag("subject_type", subjectType.name())
                     .register(meterRegistry));
         }
         if (denied) {

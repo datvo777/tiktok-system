@@ -4,7 +4,7 @@ import com.shortvideo.eligibility.api.AccountEligibilityView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -116,8 +116,8 @@ public class PosterController {
             return Optional.empty();
         }
 
-        if (!revocationReader.activeAmong(RevocationSubjects.VIDEO, List.of(view.videoId())).isEmpty()
-                || !revocationReader.activeAmong(RevocationSubjects.ACCOUNT, List.of(view.creatorId())).isEmpty()) {
+        if (!revocationReader.activeAmong(RevocationSubject.VIDEO, List.of(view.videoId())).isEmpty()
+                || !revocationReader.activeAmong(RevocationSubject.ACCOUNT, List.of(view.creatorId())).isEmpty()) {
             return Optional.empty();
         }
         return video;

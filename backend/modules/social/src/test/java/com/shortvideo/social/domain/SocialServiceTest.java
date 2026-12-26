@@ -24,7 +24,7 @@ import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.outbox.OutboxWriter;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -235,9 +235,9 @@ class SocialServiceTest {
      */
     @Test
     void aRevokedVideoOrCreatorCannotBeLikedCommentedSharedViewedOrCounted() {
-        for (String subject : List.of(RevocationSubjects.VIDEO, RevocationSubjects.ACCOUNT)) {
+        for (RevocationSubject subject : List.of(RevocationSubject.VIDEO, RevocationSubject.ACCOUNT)) {
             videoIsEligible();
-            when(revocations.isActive(anyString(), anyString())).thenReturn(false);
+            when(revocations.isActive(any(), anyString())).thenReturn(false);
             when(revocations.isActive(eq(subject), anyString())).thenReturn(true);
 
             for (Runnable action : List.<Runnable>of(
@@ -259,7 +259,7 @@ class SocialServiceTest {
     @Test
     void anUnlikeStillWorksOnARevokedVideo() {
         videoIsEligible();
-        when(revocations.isActive(anyString(), anyString())).thenReturn(true);
+        when(revocations.isActive(any(), anyString())).thenReturn(true);
         when(repository.unlike(videoId, viewerId)).thenReturn(true);
 
         service.unlike(videoId, viewerId);

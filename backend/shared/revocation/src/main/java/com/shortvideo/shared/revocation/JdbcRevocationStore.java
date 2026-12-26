@@ -93,16 +93,16 @@ public class JdbcRevocationStore implements DurableRevocationWriter, DurableRevo
         Timestamp now = Timestamp.from(Instant.now());
         jdbc.update(
                 UPSERT,
-                command.subjectType(),
+                command.subjectType().name(),
                 command.subjectId(),
-                command.sourceType(),
+                command.sourceType().storedValue(),
                 command.sourceVersion(),
                 command.reason(),
                 command.sourceVersion(),
                 now,
                 now);
         afterCommit(() -> cache.putActive(
-                command.subjectType(), command.subjectId(), command.sourceType(), command.reason()));
+                command.subjectType().name(), command.subjectId(), command.sourceType().storedValue(), command.reason()));
     }
 
     @Override
@@ -113,9 +113,9 @@ public class JdbcRevocationStore implements DurableRevocationWriter, DurableRevo
                 CLEAR,
                 now,
                 now,
-                command.subjectType(),
+                command.subjectType().name(),
                 command.subjectId(),
-                command.sourceType(),
+                command.sourceType().storedValue(),
                 command.expectedBlockingVersion());
         // Nothing to clear is normal when it was already cleared. A block that is still active but was
         // not the one expected is not: the caller is about to record the subject as reinstated while
@@ -125,29 +125,37 @@ public class JdbcRevocationStore implements DurableRevocationWriter, DurableRevo
                 && Boolean.TRUE.equals(jdbc.queryForObject(
                         ACTIVE_FOR_SOURCE,
                         Boolean.class,
-                        command.subjectType(),
+                        command.subjectType().name(),
                         command.subjectId(),
-                        command.sourceType()))) {
+                        command.sourceType().storedValue()))) {
             throw new RevocationConflictException("Revocation of " + command.subjectType() + " " + command.subjectId()
                     + " by " + command.sourceType() + " is still active but was not set at version "
                     + command.expectedBlockingVersion() + "; refusing to report it cleared");
         }
-        afterCommit(() -> cache.clearField(command.subjectType(), command.subjectId(), command.sourceType()));
+        afterCommit(() -> cache.clearField(
+                command.subjectType().name(), command.subjectId(), command.sourceType().storedValue()));
     }
 
     @Override
-    public boolean isActive(String subjectType, String subjectId) {
-        Boolean active = jdbc.queryForObject(IS_ACTIVE, Boolean.class, subjectType, subjectId);
+    public boolean isActive(RevocationSubject subjectType, String subjectId) {
+        Boolean active = jdbc.queryForObject(IS_ACTIVE, Boolean.class, subjectType.name(), subjectId);
         return Boolean.TRUE.equals(active);
     }
 
     @Override
-    public java.util.Set<String> activeSources(String subjectType, String subjectId) {
-        return new java.util.HashSet<>(jdbc.queryForList(ACTIVE_SOURCES, String.class, subjectType, subjectId));
+    public java.util.Set<RevocationSource> activeSources(RevocationSubject subjectType, String subjectId) {
+        return jdbc.queryForList(ACTIVE_SOURCES, String.class, subjectType.name(), subjectId).stream()
+                .map(RevocationSource::fromStoredValue)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     @Override
-    public java.util.Set<String> activeAmong(String subjectType, java.util.Collection<String> subjectIds) {
+    public java.util.Set<String> activeAmong(RevocationSubject subjectType, java.util.Collection<String> subjectIds) {
+        return activeAmongStored(subjectType.name(), subjectIds);
+    }
+
+    /** {@link #activeAmong} by the stored {@code subject_type}, which the rebuild reads back from cache keys. */
+    java.util.Set<String> activeAmongStored(String subjectType, java.util.Collection<String> subjectIds) {
         if (subjectIds.isEmpty()) {
             return java.util.Set.of();
         }

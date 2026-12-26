@@ -45,6 +45,8 @@ class RevocationCacheRebuilderIT {
     @Autowired RevocationCacheRebuilder rebuilder;
     @Autowired StringRedisTemplate redis;
     @Autowired JdbcTemplate jdbc;
+    @Autowired DurableRevocationReader reader;
+    @Autowired RevocationCache cache;
 
     @AfterEach
     void cleanUp() {
@@ -103,6 +105,19 @@ class RevocationCacheRebuilderIT {
         rebuilder.periodicRebuild();
 
         assertThat(redis.hasKey(cacheKey("video", id("a")))).isTrue();
+    }
+
+    @Test
+    void storedSourcesReadBackAsConstantsAndAnUnrecognisedOneIsNotDropped() {
+        insert("ACCOUNT", id("a"), "ACCOUNT", true);
+        insert("ACCOUNT", id("a"), "ADDED_LATER", true);
+
+        rebuilder.periodicRebuild();
+
+        assertThat(reader.activeSources(RevocationSubject.ACCOUNT, id("a")))
+                .containsExactlyInAnyOrder(RevocationSource.ACCOUNT_SUSPENSION, RevocationSource.UNKNOWN);
+        assertThat(cache.activeSources(RevocationSubject.ACCOUNT, id("a")))
+                .containsExactlyInAnyOrder(RevocationSource.ACCOUNT_SUSPENSION, RevocationSource.UNKNOWN);
     }
 
     private static String id(String name) {

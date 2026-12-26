@@ -9,7 +9,7 @@ import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationCache;
 import com.shortvideo.shared.revocation.RevocationChecks;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import com.shortvideo.shared.security.ClientIpResolver;
 import com.shortvideo.shared.security.DeviceIdentity;
@@ -118,8 +118,8 @@ public class PlaybackSessionController {
             throw new VideoExceptions.VideoNotReady("Owner account is not active");
         }
 
-        if (isRevoked(RevocationSubjects.VIDEO, video.videoId())
-                || isRevoked(RevocationSubjects.ACCOUNT, video.ownerAccountId())) {
+        if (isRevoked(RevocationSubject.VIDEO, video.videoId())
+                || isRevoked(RevocationSubject.ACCOUNT, video.ownerAccountId())) {
             throw new VideoExceptions.VideoNotReady("Playback is currently restricted");
         }
 
@@ -156,10 +156,10 @@ public class PlaybackSessionController {
         }
         PublicEligibility.Allowed allowed = (PublicEligibility.Allowed) eligibility;
 
-        if (isRevoked(RevocationSubjects.VIDEO, videoId.toString())) {
+        if (isRevoked(RevocationSubject.VIDEO, videoId.toString())) {
             throw refusePublic(videoId, "video_revoked", "Video is revoked");
         }
-        if (isRevoked(RevocationSubjects.ACCOUNT, allowed.creatorAccountId())) {
+        if (isRevoked(RevocationSubject.ACCOUNT, allowed.creatorAccountId())) {
             throw refusePublic(videoId, "creator_revoked", "Creator account is revoked");
         }
 
@@ -194,7 +194,7 @@ public class PlaybackSessionController {
                 videoId.toString(), processingVersion, PlaybackMode.PUBLIC, issued.expiresAt()));
     }
 
-    private boolean isRevoked(String subjectType, String subjectId) {
+    private boolean isRevoked(RevocationSubject subjectType, String subjectId) {
         return RevocationChecks.isBlocked(revocationCache, revocationReader, subjectType, subjectId);
     }
 

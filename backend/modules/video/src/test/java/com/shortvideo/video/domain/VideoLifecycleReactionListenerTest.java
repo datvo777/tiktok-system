@@ -14,8 +14,8 @@ import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.inbox.InboxGuard;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
@@ -41,8 +41,8 @@ class VideoLifecycleReactionListenerTest {
     }
 
     private void moderationBlock(boolean active) {
-        when(revocations.activeSources(RevocationSubjects.VIDEO, "v1"))
-                .thenReturn(active ? Set.of(RevocationSources.MODERATION) : Set.of());
+        when(revocations.activeSources(RevocationSubject.VIDEO, "v1"))
+                .thenReturn(active ? Set.of(RevocationSource.MODERATION) : Set.of());
     }
 
     @Test

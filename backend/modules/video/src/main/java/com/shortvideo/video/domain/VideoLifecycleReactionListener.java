@@ -8,8 +8,8 @@ import com.shortvideo.shared.events.Payloads;
 import com.shortvideo.shared.events.Topics;
 import com.shortvideo.shared.inbox.InboxGuard;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import java.util.Map;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -101,6 +101,6 @@ class VideoLifecycleReactionListener {
     }
 
     private boolean moderationBlocks(String videoId) {
-        return revocations.activeSources(RevocationSubjects.VIDEO, videoId).contains(RevocationSources.MODERATION);
+        return revocations.activeSources(RevocationSubject.VIDEO, videoId).contains(RevocationSource.MODERATION);
     }
 }

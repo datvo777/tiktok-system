@@ -10,8 +10,8 @@ import com.shortvideo.shared.revocation.RevocationCache;
 import com.shortvideo.shared.revocation.RevocationClearCommand;
 import com.shortvideo.shared.revocation.RevocationConflictException;
 import com.shortvideo.shared.revocation.RevocationCommand;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,12 +35,12 @@ class RevocationClearIT extends AbstractDatabaseIT {
 
     private void block(long version) {
         transaction.executeWithoutResult(s -> writer.activate(
-                new RevocationCommand(RevocationSubjects.VIDEO, subject, RevocationSources.MODERATION, version, "SPAM_DECEPTIVE")));
+                new RevocationCommand(RevocationSubject.VIDEO, subject, RevocationSource.MODERATION, version, "SPAM_DECEPTIVE")));
     }
 
     private void clear(long expectedVersion) {
         transaction.executeWithoutResult(
-                s -> writer.clear(new RevocationClearCommand(RevocationSubjects.VIDEO, subject, RevocationSources.MODERATION, expectedVersion)));
+                s -> writer.clear(new RevocationClearCommand(RevocationSubject.VIDEO, subject, RevocationSource.MODERATION, expectedVersion)));
     }
 
     private boolean active() {
@@ -87,15 +87,15 @@ class RevocationClearIT extends AbstractDatabaseIT {
     @Test
     void theActiveSourcesOfASubjectAreReportedPerSourceAndDropWhenOneIsCleared() {
         block(5);
-        transaction.executeWithoutResult(s -> writer.activate(new RevocationCommand(RevocationSubjects.VIDEO, subject, RevocationSources.LIFECYCLE, 1, "hold")));
+        transaction.executeWithoutResult(s -> writer.activate(new RevocationCommand(RevocationSubject.VIDEO, subject, RevocationSource.LIFECYCLE, 1, "hold")));
 
-        assertThat(reader.activeSources(RevocationSubjects.VIDEO, subject)).containsExactlyInAnyOrder(RevocationSources.MODERATION, RevocationSources.LIFECYCLE);
-        assertThat(cache.activeSources(RevocationSubjects.VIDEO, subject)).containsExactlyInAnyOrder(RevocationSources.MODERATION, RevocationSources.LIFECYCLE);
+        assertThat(reader.activeSources(RevocationSubject.VIDEO, subject)).containsExactlyInAnyOrder(RevocationSource.MODERATION, RevocationSource.LIFECYCLE);
+        assertThat(cache.activeSources(RevocationSubject.VIDEO, subject)).containsExactlyInAnyOrder(RevocationSource.MODERATION, RevocationSource.LIFECYCLE);
 
         clear(5);
 
-        assertThat(reader.activeSources(RevocationSubjects.VIDEO, subject)).containsExactly(RevocationSources.LIFECYCLE);
-        assertThat(cache.activeSources(RevocationSubjects.VIDEO, subject)).containsExactly(RevocationSources.LIFECYCLE);
-        assertThat(reader.activeSources(RevocationSubjects.VIDEO, UUID.randomUUID().toString())).isEmpty();
+        assertThat(reader.activeSources(RevocationSubject.VIDEO, subject)).containsExactly(RevocationSource.LIFECYCLE);
+        assertThat(cache.activeSources(RevocationSubject.VIDEO, subject)).containsExactly(RevocationSource.LIFECYCLE);
+        assertThat(reader.activeSources(RevocationSubject.VIDEO, UUID.randomUUID().toString())).isEmpty();
     }
 }

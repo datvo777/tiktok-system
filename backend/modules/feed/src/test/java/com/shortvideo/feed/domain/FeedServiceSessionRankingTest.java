@@ -11,7 +11,7 @@ import static org.mockito.Mockito.when;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.social.api.SocialDirectory;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
@@ -75,8 +75,8 @@ class FeedServiceSessionRankingTest {
         when(social.engagementForAll(anyCollection())).thenReturn(Map.of());
         when(social.followedAmong(anyString(), anyCollection())).thenReturn(Set.of());
         when(social.viewedAmong(anyString(), anyCollection())).thenAnswer(inv -> viewed);
-        when(revocations.activeAmong(eq(RevocationSubjects.ACCOUNT), anyCollection())).thenReturn(Set.of());
-        when(revocations.activeAmong(eq(RevocationSubjects.VIDEO), anyCollection()))
+        when(revocations.activeAmong(eq(RevocationSubject.ACCOUNT), anyCollection())).thenReturn(Set.of());
+        when(revocations.activeAmong(eq(RevocationSubject.VIDEO), anyCollection()))
                 .thenAnswer(inv -> revokedVideos);
 
         service = new FeedService(

@@ -6,8 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.shortvideo.shared.revocation.DurableRevocationWriter;
 import com.shortvideo.shared.revocation.RevocationClearCommand;
 import com.shortvideo.shared.revocation.RevocationCommand;
-import com.shortvideo.shared.revocation.RevocationSources;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSource;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.social.domain.CommentView;
 import com.shortvideo.social.domain.SocialExceptions;
 import com.shortvideo.social.domain.SocialService;
@@ -78,12 +78,12 @@ class CommentModerationIT extends AbstractDatabaseIT {
 
     private void suspend(String accountId) {
         transactions.executeWithoutResult(tx -> revocations.activate(new RevocationCommand(
-                RevocationSubjects.ACCOUNT, accountId, RevocationSources.ACCOUNT_SUSPENSION, 2, "test")));
+                RevocationSubject.ACCOUNT, accountId, RevocationSource.ACCOUNT_SUSPENSION, 2, "test")));
     }
 
     private void reinstate(String accountId) {
         transactions.executeWithoutResult(tx -> revocations.clear(new RevocationClearCommand(
-                RevocationSubjects.ACCOUNT, accountId, RevocationSources.ACCOUNT_SUSPENSION, 2)));
+                RevocationSubject.ACCOUNT, accountId, RevocationSource.ACCOUNT_SUSPENSION, 2)));
     }
 
     private static String account() {

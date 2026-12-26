@@ -4,7 +4,7 @@ import com.shortvideo.eligibility.api.AccountEligibilityView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.social.api.EngagementCounts;
 import com.shortvideo.social.api.SocialDirectory;
 import io.micrometer.core.instrument.Counter;
@@ -279,9 +279,9 @@ public class FeedService {
             return items;
         }
         Set<String> revokedVideos = revocationReader.activeAmong(
-                RevocationSubjects.VIDEO, items.stream().map(FeedItemView::videoId).toList());
+                RevocationSubject.VIDEO, items.stream().map(FeedItemView::videoId).toList());
         Set<String> revokedCreators = revocationReader.activeAmong(
-                RevocationSubjects.ACCOUNT,
+                RevocationSubject.ACCOUNT,
                 items.stream().map(FeedItemView::creatorId).collect(Collectors.toSet()));
         if (revokedVideos.isEmpty() && revokedCreators.isEmpty()) {
             return items;
@@ -320,8 +320,8 @@ public class FeedService {
             return Optional.empty();
         }
 
-        if (!revocationReader.activeAmong(RevocationSubjects.VIDEO, List.of(view.videoId())).isEmpty()
-                || !revocationReader.activeAmong(RevocationSubjects.ACCOUNT, List.of(view.creatorId())).isEmpty()) {
+        if (!revocationReader.activeAmong(RevocationSubject.VIDEO, List.of(view.videoId())).isEmpty()
+                || !revocationReader.activeAmong(RevocationSubject.ACCOUNT, List.of(view.creatorId())).isEmpty()) {
             return Optional.empty();
         }
 
@@ -373,8 +373,8 @@ public class FeedService {
         Set<String> creatorIds =
                 candidates.stream().map(VideoEligibilityView::creatorId).collect(Collectors.toSet());
 
-        Set<String> revokedVideos = revocationReader.activeAmong(RevocationSubjects.VIDEO, videoIds);
-        Set<String> revokedCreators = revocationReader.activeAmong(RevocationSubjects.ACCOUNT, creatorIds);
+        Set<String> revokedVideos = revocationReader.activeAmong(RevocationSubject.VIDEO, videoIds);
+        Set<String> revokedCreators = revocationReader.activeAmong(RevocationSubject.ACCOUNT, creatorIds);
         Map<String, EngagementCounts> counts = socialDirectory.engagementForAll(videoIds);
         // Two queries a signed-out viewer has no answer to: they follow nobody and
         // have no watch history worth keying to a browser. Skipped rather than

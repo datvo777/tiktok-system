@@ -8,7 +8,7 @@ import static org.mockito.Mockito.mockingDetails;
 
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
-import com.shortvideo.shared.revocation.RevocationSubjects;
+import com.shortvideo.shared.revocation.RevocationSubject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -106,7 +106,7 @@ class FeedAuthenticationIT extends AbstractAuthRedisIT {
         assertThat(invocations(eligibility, "findEligibleVideosWithEligibleCreators")).isEqualTo(1);
         long accountChecks = mockingDetails(revocations).getInvocations().stream()
                 .filter(i -> i.getMethod().getName().equals("isActive"))
-                .filter(i -> RevocationSubjects.ACCOUNT.equals(i.getArgument(0)))
+                .filter(i -> RevocationSubject.ACCOUNT.equals(i.getArgument(0)))
                 .filter(i -> viewer.accountId().equals(i.getArgument(1)))
                 .count();
         assertThat(accountChecks).isEqualTo(2);

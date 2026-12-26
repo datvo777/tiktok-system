@@ -134,7 +134,7 @@ class RevocationCacheRebuilder {
                 idsByType.computeIfAbsent(parsed.getKey(), t -> new HashMap<>()).put(parsed.getValue(), cacheKey);
             }
             idsByType.forEach((type, cacheKeyById) -> {
-                Set<String> active = store.activeAmong(type, cacheKeyById.keySet());
+                Set<String> active = store.activeAmongStored(type, cacheKeyById.keySet());
                 cacheKeyById.forEach((id, cacheKey) -> {
                     if (!active.contains(id)) {
                         cache.deleteWholeKey(cacheKey);

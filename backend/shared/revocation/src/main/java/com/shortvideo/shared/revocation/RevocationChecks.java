@@ -12,7 +12,7 @@ public final class RevocationChecks {
 
     /** Whether any restrictive source is active: Redis as a fast deny, the durable record as the authority. */
     public static boolean isBlocked(
-            RevocationCache cache, DurableRevocationReader reader, String subjectType, String subjectId) {
+            RevocationCache cache, DurableRevocationReader reader, RevocationSubject subjectType, String subjectId) {
         return cache.isDenied(subjectType, subjectId) || reader.isActive(subjectType, subjectId);
     }
 
@@ -23,9 +23,9 @@ public final class RevocationChecks {
     public static boolean isBlockedExcept(
             RevocationCache cache,
             DurableRevocationReader reader,
-            String subjectType,
+            RevocationSubject subjectType,
             String subjectId,
-            Set<String> ignored) {
+            Set<RevocationSource> ignored) {
         if (ignored.isEmpty()) {
             return isBlocked(cache, reader, subjectType, subjectId);
         }
@@ -33,7 +33,7 @@ public final class RevocationChecks {
                 || hasOtherThan(reader.activeSources(subjectType, subjectId), ignored);
     }
 
-    private static boolean hasOtherThan(Set<String> sources, Set<String> ignored) {
+    private static boolean hasOtherThan(Set<RevocationSource> sources, Set<RevocationSource> ignored) {
         return sources.stream().anyMatch(source -> !ignored.contains(source));
     }
 }
