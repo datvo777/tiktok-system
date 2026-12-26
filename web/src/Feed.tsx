@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   commentOnVideo,
   createPublicSession,
@@ -1479,11 +1480,15 @@ function CommentRow({
 }) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const requireAccount = useRequireAccount();
 
   // The author may remove their own comment; the video's owner may remove any
   // comment on their video. Anything else the server refuses anyway -- this only
   // decides whether to offer the control.
   const canDelete = viewerId !== null && (comment.accountId === viewerId || videoOwnerId === viewerId);
+  // Offered to signed-out viewers too, who are asked to sign in; never on your own comment.
+  const canReport = comment.accountId !== viewerId;
 
   const remove = useMutation({
     mutationFn: () => deleteComment(videoId, comment.commentId),
@@ -1529,6 +1534,11 @@ function CommentRow({
         </span>
         <div className="comment-row-actions">
           {actions}
+          {canReport && (
+            <button className="comment-row-action" onClick={requireAccount(() => setReportOpen(true))}>
+              Report
+            </button>
+          )}
           {canDelete &&
             (confirming ? (
               <>
@@ -1550,6 +1560,14 @@ function CommentRow({
             ))}
         </div>
         {remove.isError && <div className="status-line is-error">{(remove.error as Error).message}</div>}
+        {/* Portalled out of the comments sheet, so this one covers it instead of sitting inside it. */}
+        {reportOpen &&
+          createPortal(
+            <Sheet title="Report this comment" onClose={() => setReportOpen(false)}>
+              <ReportForm subjectType="COMMENT" subjectId={comment.commentId} onClose={() => setReportOpen(false)} />
+            </Sheet>,
+            document.body,
+          )}
         {children}
       </div>
     </div>
@@ -1588,8 +1606,8 @@ export function ReportForm({
             <CheckIcon /> Thanks — this has been sent for review.
           </div>
           <p>
-            We look at every report. Nothing about this video changes unless a moderator decides it
-            breaks the rules.
+            We look at every report. Nothing about this {subjectType.toLowerCase()} changes unless a
+            moderator decides it breaks the rules.
           </p>
         </div>
         <button className="btn-primary btn-block" style={{ marginTop: '1rem' }} onClick={onClose}>
