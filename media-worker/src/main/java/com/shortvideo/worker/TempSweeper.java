@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -35,6 +36,8 @@ class TempSweeper {
     private final WorkerProperties properties;
     private final Path tempDir;
 
+    /** Named for Spring: with two constructors it picks neither, and the worker does not start. */
+    @Autowired
     TempSweeper(MinioObjectStore store, WorkerProperties properties) {
         this(store, properties, Path.of(System.getProperty("java.io.tmpdir")));
     }

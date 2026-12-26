@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 class TempSweeperTest {
 
@@ -25,6 +26,18 @@ class TempSweeperTest {
         Files.writeString(dir.resolve("source"), "bytes");
         Files.setLastModifiedTime(dir, FileTime.from(modified));
         return dir;
+    }
+
+    @Test
+    void springCanConstructTheSweeper() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(MinioObjectStore.class, () -> store);
+            context.registerBean(WorkerProperties.class, () -> properties);
+            context.register(TempSweeper.class);
+            context.refresh();
+
+            assertThat(context.getBean(TempSweeper.class)).isNotNull();
+        }
     }
 
     @Test
