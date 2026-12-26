@@ -14,6 +14,7 @@ import com.shortvideo.shared.outbox.OutboxWriter;
 import com.shortvideo.social.api.EngagementCounts;
 import com.shortvideo.social.api.SocialCounts;
 import com.shortvideo.social.api.SocialDirectory;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.util.Collection;
@@ -45,7 +46,8 @@ public class SocialService implements SocialDirectory {
     private final SocialWriteRateLimiter writeRateLimiter;
     private final DurableRevocationReader revocationReader;
     private final TransactionOperations transactions;
-    private final MeterRegistry meters;
+    private final Counter commentReplays;
+    private final Counter replyReplays;
 
     /**
      * The rate-limited writes open their transaction through {@code transactions}, after the limit
@@ -70,7 +72,10 @@ public class SocialService implements SocialDirectory {
         this.writeRateLimiter = writeRateLimiter;
         this.revocationReader = revocationReader;
         this.transactions = transactions;
-        this.meters = meters;
+        // Registered up front: a series that first appears already at 1 has no 0 before it, and
+        // increase() would miss the first replay after every restart.
+        this.commentReplays = replayCounter(meters, "comment");
+        this.replyReplays = replayCounter(meters, "reply");
     }
 
     /**
@@ -274,9 +279,12 @@ public class SocialService implements SocialDirectory {
                 .orElseThrow(() -> new SocialExceptions.IdempotencyKeyConflict(
                         "This Idempotency-Key belongs to a different or removed comment; use a new key"));
         // A replay answers 201 like the first post, so the HTTP metrics cannot tell them apart.
-        meters.counter("social.comment.replayed", "kind", parentCommentId == null ? "comment" : "reply")
-                .increment();
+        (parentCommentId == null ? commentReplays : replyReplays).increment();
         return original;
+    }
+
+    private static Counter replayCounter(MeterRegistry meters, String kind) {
+        return Counter.builder("social.comment.replayed").tag("kind", kind).register(meters);
     }
 
     private static String normalizeKey(String key) {

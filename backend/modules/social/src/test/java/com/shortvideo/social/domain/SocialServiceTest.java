@@ -86,6 +86,18 @@ class SocialServiceTest {
         assertThat(suspended.getMessage()).isEqualTo(unknown.getMessage());
     }
 
+    @Test
+    void bothReplayCountersExistAtZeroBeforeAnyReplay() {
+        var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+
+        new SocialService(null, null, null, null, null, null, null, null, meters);
+
+        for (String kind : List.of("comment", "reply")) {
+            assertThat(meters.get("social.comment.replayed").tag("kind", kind).counter().count())
+                    .isZero();
+        }
+    }
+
     private static VideoEligibilityView eligibleVideo(String videoId, String creatorId) {
         return new VideoEligibilityView(
                 videoId, creatorId, "title", "description", "READY", 1, "DURABLE", "APPROVED", "PUBLISHED", false,
