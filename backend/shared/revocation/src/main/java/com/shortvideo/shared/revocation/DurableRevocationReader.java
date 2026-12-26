@@ -9,5 +9,21 @@ package com.shortvideo.shared.revocation;
  */
 public interface DurableRevocationReader {
 
-    boolean isActive(String subjectType, String subjectId);
+    boolean isActive(RevocationSubject subjectType, String subjectId);
+
+    /** The sources with an active revocation on this subject, so a caller can look past some of them. */
+    java.util.Set<RevocationSource> activeSources(RevocationSubject subjectType, String subjectId);
+
+    /**
+     * Batched form of {@link #isActive} for callers ranking or filtering a whole
+     * page at once, so a 200-candidate feed costs one query rather than 200.
+     *
+     * <p>Deliberately not used on the media authorization path: that path
+     * authorizes exactly one object per request, so it has nothing to batch, and
+     * keeping it on the single-subject call preserves the per-request check
+     * Rule 12 requires.
+     *
+     * @return the subset of {@code subjectIds} with an active revocation.
+     */
+    java.util.Set<String> activeAmong(RevocationSubject subjectType, java.util.Collection<String> subjectIds);
 }

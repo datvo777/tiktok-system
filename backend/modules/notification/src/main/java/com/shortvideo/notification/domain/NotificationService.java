@@ -7,6 +7,10 @@ import com.shortvideo.shared.outbox.OutboxWriter;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class NotificationService {
 
+    private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
     private static final String PRODUCER = "short-video-backend";
     private static final String MODULE = "notification";
 
@@ -33,13 +38,62 @@ public class NotificationService {
      */
     @Transactional
     public void create(String recipientAccountId, String type, String message, String relatedVideoId) {
+        create(recipientAccountId, type, message, relatedVideoId, null);
+    }
+
+    /**
+     * As {@link #create(String, String, String, String)}, but a notification with the same
+     * {@code dedupeKey} for the same recipient is created only once. The inbox claim already makes a
+     * redelivered event harmless; this covers a <em>new</em> event with the same cause, such as a
+     * like given, taken back and given again. The unique index behind it is the backstop for two
+     * consumer threads racing on the same key: the loser fails and, on redelivery, finds the row.
+     *
+     * @return false when it already existed and nothing was created.
+     */
+    @Transactional
+    public boolean create(
+            String recipientAccountId, String type, String message, String relatedVideoId, String dedupeKey) {
+        return create(recipientAccountId, type, message, relatedVideoId, dedupeKey, null);
+    }
+
+    /**
+     * As {@link #create(String, String, String, String, String)}, for a notification about a comment.
+     * A comment that folds into the one under this key is still recorded against it, so that the
+     * notification stays for as long as any of them does. If that one had been withdrawn, it comes
+     * back pointing at this comment, without being announced again.
+     */
+    @Transactional
+    public boolean create(
+            String recipientAccountId,
+            String type,
+            String message,
+            String relatedVideoId,
+            String dedupeKey,
+            CommentReference comment) {
+        UUID commentId = comment == null ? null : toUuid(comment.commentId());
+        UUID parentCommentId = comment == null ? null : toUuid(comment.parentCommentId());
+        UUID recipient = UUID.fromString(recipientAccountId);
+        if (dedupeKey != null && repository.existsByRecipientAccountIdAndDedupeKey(recipient, dedupeKey)) {
+            if (commentId != null) {
+                repository.lockByDedupeKey(recipient, dedupeKey).ifPresent(existing -> {
+                    repository.addComment(existing, commentId, parentCommentId);
+                    repository.restoreRetracted(existing, commentId);
+                });
+            }
+            return false;
+        }
         NotificationEntity entity = new NotificationEntity(
                 UUID.randomUUID(),
-                UUID.fromString(recipientAccountId),
+                recipient,
                 type,
                 message,
-                relatedVideoId == null ? null : UUID.fromString(relatedVideoId));
+                relatedVideoId == null ? null : UUID.fromString(relatedVideoId),
+                dedupeKey);
+        entity.refersTo(commentId);
         NotificationEntity saved = repository.saveAndFlush(entity);
+        if (commentId != null) {
+            repository.addComment(saved.getNotificationId(), commentId, parentCommentId);
+        }
 
         var payload = new NotificationEvents.NotificationCreated(
                 saved.getNotificationId().toString(),
@@ -61,6 +115,26 @@ public class NotificationService {
                 MDC.get("correlationId"),
                 null,
                 payload));
+        return true;
+    }
+
+    /**
+     * Takes a removed comment, and the replies under it, off every notification. One that still
+     * stands for another comment moves to it; the rest are withdrawn.
+     */
+    @Transactional
+    public void retractForComment(String commentId) {
+        UUID removed = UUID.fromString(commentId);
+        List<UUID> affected = repository.lockAbout(removed);
+        if (affected.isEmpty()) {
+            return;
+        }
+        repository.removeComment(removed);
+        repository.repointOrRetract(affected, Instant.now());
+    }
+
+    private static UUID toUuid(String id) {
+        return id == null ? null : UUID.fromString(id);
     }
 
     @Transactional
@@ -70,22 +144,71 @@ public class NotificationService {
                 .orElseThrow(() -> new NotificationExceptions.NotificationNotFound("No such notification"));
         if (!entity.getRecipientAccountId().toString().equals(callerAccountId)) {
             // Same response as a missing notification: do not confirm existence to a non-recipient.
+            log.debug("Notification {} requested by non-recipient {} (recipient is {})",
+                    notificationId, callerAccountId, entity.getRecipientAccountId());
             throw new NotificationExceptions.NotificationNotFound("No such notification");
         }
         entity.markRead();
         repository.saveAndFlush(entity);
     }
 
-    @Transactional(readOnly = true)
-    public List<NotificationView> listForRecipient(String accountId) {
-        return repository.findByRecipientAccountIdOrderByCreatedAtDesc(UUID.fromString(accountId)).stream()
-                .map(e -> new NotificationView(
-                        e.getNotificationId().toString(),
-                        e.getType(),
-                        e.getMessage(),
-                        e.getRelatedVideoId() == null ? null : e.getRelatedVideoId().toString(),
-                        e.isRead(),
-                        e.getCreatedAt()))
-                .toList();
+    /**
+     * Marks every unread notification for the caller as read, in one statement.
+     *
+     * @return how many were actually unread, so the caller can tell "cleared 12"
+     *     from "there was nothing to clear".
+     */
+    @Transactional
+    public int markAllRead(String accountId) {
+        return repository.markAllRead(UUID.fromString(accountId));
     }
+
+    /** Default page size; the client may ask for less, never for more. */
+    public static final int PAGE_SIZE = 30;
+    public static final int MAX_PAGE_SIZE = 100;
+
+    /**
+     * One page of the caller's notifications, newest first, plus the unread total
+     * across all of them.
+     *
+     * <p>The unread count is computed over the whole set rather than over the
+     * page: the badge previously counted only what the client had fetched, so an
+     * account with a long history under-reported it.
+     */
+    @Transactional(readOnly = true)
+    public NotificationPage listForRecipient(String accountId, String cursor, int limit) {
+        UUID recipient = UUID.fromString(accountId);
+        int size = limit <= 0 ? PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE);
+        // One extra row answers "is there another page?" without a count query.
+        Pageable window = PageRequest.of(0, size + 1);
+
+        NotificationCursors.Position position = NotificationCursors.decode(cursor);
+        List<NotificationEntity> rows = position == null
+                ? repository.findByRecipientAccountIdAndRetractedAtIsNullOrderByCreatedAtDescNotificationIdDesc(recipient, window)
+                : repository.findPageAfter(recipient, position.createdAt(), position.id(), window);
+
+        boolean more = rows.size() > size;
+        List<NotificationEntity> page = more ? rows.subList(0, size) : rows;
+        String next = more && !page.isEmpty()
+                ? NotificationCursors.encode(
+                        page.get(page.size() - 1).getCreatedAt(), page.get(page.size() - 1).getNotificationId())
+                : null;
+
+        return new NotificationPage(
+                page.stream()
+                        .map(e -> new NotificationView(
+                                e.getNotificationId().toString(),
+                                e.getType(),
+                                e.getMessage(),
+                                e.getRelatedVideoId() == null ? null : e.getRelatedVideoId().toString(),
+                                e.isRead(),
+                                e.getCreatedAt(),
+                                e.getRelatedCommentId() == null ? null : e.getRelatedCommentId().toString()))
+                        .toList(),
+                next,
+                repository.countByRecipientAccountIdAndReadIsFalseAndRetractedAtIsNull(recipient));
+    }
+
+    /** One page, the cursor that continues it, and the account-wide unread total. */
+    public record NotificationPage(List<NotificationView> items, String nextCursor, long unreadCount) {}
 }

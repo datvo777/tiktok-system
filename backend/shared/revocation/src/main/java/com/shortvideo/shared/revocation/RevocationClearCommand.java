@@ -7,4 +7,4 @@ package com.shortvideo.shared.revocation;
  * {@code expectedBlockingVersion} still matches.
  */
 public record RevocationClearCommand(
-        String subjectType, String subjectId, String sourceType, long expectedBlockingVersion) {}
+        RevocationSubject subjectType, String subjectId, RevocationSource sourceType, long expectedBlockingVersion) {}

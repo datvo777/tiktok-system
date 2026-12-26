@@ -17,5 +17,8 @@ public final class AccountEvents {
             long aggregateVersion,
             String reason) {}
 
+    /** Absolute state of the identity fields other modules copy, as of {@code aggregateVersion}. */
+    public record AccountProfileChanged(String accountId, String displayName, String handle, long aggregateVersion) {}
+
     private AccountEvents() {}
 }

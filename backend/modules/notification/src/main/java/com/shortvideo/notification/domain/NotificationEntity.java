@@ -35,6 +35,20 @@ public class NotificationEntity {
     @Column(name = "related_video_id", updatable = false)
     private UUID relatedVideoId;
 
+    /** What this notification is about, when the same cause must notify only once; else null. */
+    @Column(name = "dedupe_key", updatable = false, length = 120)
+    private String dedupeKey;
+
+    // Never written by an entity flush: a mark-as-read of a row loaded before a removal must not
+    // put the old values back. Changes go through the repository's update queries.
+    /** The comment this opens on; all the ones it stands for are in notification_comment. */
+    @Column(name = "related_comment_id", updatable = false)
+    private UUID relatedCommentId;
+
+    /** When the last comment this was about was removed; a row with a value here is not shown. */
+    @Column(name = "retracted_at", insertable = false, updatable = false)
+    private Instant retractedAt;
+
     @Column(name = "read", nullable = false)
     private boolean read;
 
@@ -52,6 +66,17 @@ public class NotificationEntity {
 
     public NotificationEntity(
             UUID notificationId, UUID recipientAccountId, String type, String message, UUID relatedVideoId) {
+        this(notificationId, recipientAccountId, type, message, relatedVideoId, null);
+    }
+
+    public NotificationEntity(
+            UUID notificationId,
+            UUID recipientAccountId,
+            String type,
+            String message,
+            UUID relatedVideoId,
+            String dedupeKey) {
+        this.dedupeKey = dedupeKey;
         Instant now = Instant.now();
         this.notificationId = notificationId;
         this.recipientAccountId = recipientAccountId;
@@ -61,6 +86,10 @@ public class NotificationEntity {
         this.read = false;
         this.createdAt = now;
         this.updatedAt = now;
+    }
+
+    void refersTo(UUID commentId) {
+        this.relatedCommentId = commentId;
     }
 
     public void markRead() {
@@ -73,6 +102,8 @@ public class NotificationEntity {
     public String getType() { return type; }
     public String getMessage() { return message; }
     public UUID getRelatedVideoId() { return relatedVideoId; }
+    public String getDedupeKey() { return dedupeKey; }
+    public UUID getRelatedCommentId() { return relatedCommentId; }
     public boolean isRead() { return read; }
     public long getAggregateVersion() { return aggregateVersion; }
     public Instant getCreatedAt() { return createdAt; }
