@@ -263,6 +263,9 @@ class AuthorizationIT extends AbstractDatabaseIT {
                 .isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(postStatus("/internal/v1/accounts/" + videoId + "/suspend", token, Map.of("reason", "x")))
                 .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(getStatus("/internal/v1/comments/" + videoId, token)).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(postStatus("/internal/v1/comments/" + videoId + "/remove", token, Map.of("reason", "x")))
+                .isEqualTo(HttpStatus.FORBIDDEN);
     }
 
     @Test
@@ -301,6 +304,10 @@ class AuthorizationIT extends AbstractDatabaseIT {
         assertReaches(
                 postStatus("/internal/v1/reports/" + SOME_ID + "/resolve", token, Map.of("resolution", "DISMISSED")),
                 "resolve report");
+        // A reported comment: read it, take it down. No row exists, so both get as far as "not found".
+        assertThat(getStatus("/internal/v1/comments/" + SOME_ID, token)).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(postStatus("/internal/v1/comments/" + SOME_ID + "/remove", token, Map.of("reason", "x")))
+                .isEqualTo(HttpStatus.NOT_FOUND);
         // The hold a report may call for. Lifting it, and removing the video, stay with admins (next test).
         assertReaches(postStatus("/internal/v1/videos/" + SOME_ID + "/quarantine", token, Map.of("reason", "x")), "quarantine");
     }

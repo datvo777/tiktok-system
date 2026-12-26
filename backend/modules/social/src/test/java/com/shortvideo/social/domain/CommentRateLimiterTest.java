@@ -63,7 +63,7 @@ class CommentRateLimiterTest {
         var transactions = mock(TransactionOperations.class);
         var service = new SocialService(
                 repository, eligibility, mock(AccountDirectory.class), outbox, rateLimiter,
-                mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), transactions, new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+                mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), transactions, mock(com.shortvideo.shared.audit.AdminActionRecorder.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         String account = UUID.randomUUID().toString();
         doThrow(new SocialExceptions.CommentRateLimited(WINDOW)).when(rateLimiter).checkAllowed(account);
 

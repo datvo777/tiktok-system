@@ -50,7 +50,7 @@ class SocialServiceTest {
     @Test
     void profileForSuspendedAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
-        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), mock(com.shortvideo.shared.audit.AdminActionRecorder.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
 
         String suspendedId = UUID.randomUUID().toString();
         when(accountDirectory.find(suspendedId)).thenReturn(Optional.of(suspendedAccount(suspendedId)));
@@ -69,7 +69,7 @@ class SocialServiceTest {
     @Test
     void followOfSuspendedAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
-        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), mock(com.shortvideo.shared.audit.AdminActionRecorder.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         String followerId = UUID.randomUUID().toString();
 
         String suspendedId = UUID.randomUUID().toString();
@@ -90,7 +90,7 @@ class SocialServiceTest {
     void bothReplayCountersExistAtZeroBeforeAnyReplay() {
         var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
 
-        new SocialService(null, null, null, null, null, null, null, null, meters);
+        new SocialService(null, null, null, null, null, null, null, null, mock(com.shortvideo.shared.audit.AdminActionRecorder.class), meters);
 
         for (String kind : List.of("comment", "reply")) {
             assertThat(meters.get("social.comment.replayed").tag("kind", kind).counter().count())
@@ -115,7 +115,7 @@ class SocialServiceTest {
         EligibilityDirectory eligibilityDirectory = mock(EligibilityDirectory.class);
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
         OutboxWriter outboxWriter = mock(OutboxWriter.class);
-        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), mock(com.shortvideo.shared.audit.AdminActionRecorder.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
 
         String videoId = UUID.randomUUID().toString();
         String creatorId = UUID.randomUUID().toString();
@@ -158,7 +158,7 @@ class SocialServiceTest {
         EligibilityDirectory eligibilityDirectory = mock(EligibilityDirectory.class);
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
         OutboxWriter outboxWriter = mock(OutboxWriter.class);
-        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        SocialService service = new SocialService(repository, eligibilityDirectory, accountDirectory, outboxWriter, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), mock(com.shortvideo.shared.audit.AdminActionRecorder.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
 
         String videoId = UUID.randomUUID().toString();
         String creatorId = UUID.randomUUID().toString();
@@ -191,7 +191,7 @@ class SocialServiceTest {
     private final EligibilityDirectory eligibility = mock(EligibilityDirectory.class);
     private final OutboxWriter outbox = mock(OutboxWriter.class);
     private final DurableRevocationReader revocations = mock(DurableRevocationReader.class);
-    private final SocialService service = new SocialService(repository, eligibility, mock(AccountDirectory.class), outbox, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), revocations, TransactionOperations.withoutTransaction(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+    private final SocialService service = new SocialService(repository, eligibility, mock(AccountDirectory.class), outbox, mock(CommentRateLimiter.class), mock(SocialWriteRateLimiter.class), revocations, TransactionOperations.withoutTransaction(), mock(com.shortvideo.shared.audit.AdminActionRecorder.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     private final String videoId = UUID.randomUUID().toString();
     private final String ownerId = UUID.randomUUID().toString();
     private final String viewerId = UUID.randomUUID().toString();

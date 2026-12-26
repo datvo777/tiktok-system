@@ -265,6 +265,28 @@ export async function resolveReport(
   );
 }
 
+const reportedCommentSchema = s.object({
+  commentId: s.string,
+  videoId: s.string,
+  accountId: s.string,
+  body: s.string,
+  createdAt: s.string,
+  parentCommentId: s.nullable(s.string),
+  /** Set once the comment has been removed, by anyone. */
+  deletedAt: s.nullable(s.string),
+});
+export type ReportedComment = Infer<typeof reportedCommentSchema>;
+
+export async function getComment(commentId: string): Promise<ReportedComment> {
+  return request(`/internal/v1/comments/${commentId}`, (payload) =>
+    reportedCommentSchema.parse('comment', payload),
+  );
+}
+
+export async function removeComment(commentId: string, reason: string): Promise<void> {
+  await requestNoContent(`/internal/v1/comments/${commentId}/remove`, jsonBody({ reason }));
+}
+
 export async function quarantine(videoId: string, reason: string): Promise<void> {
   await requestNoContent(`/internal/v1/videos/${videoId}/quarantine`, jsonBody({ reason }));
 }

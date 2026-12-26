@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import {
+  getComment,
   listOpenReports,
   quarantine,
+  removeComment,
   removeVideo,
   resolveReport,
   type OpenReport,
@@ -88,7 +90,27 @@ export function ReportsQueue({ canRemove }: { canRemove: boolean }) {
     onError: (error) => pushToast('error', `Could not quarantine: ${(error as Error).message}`),
   });
 
-  const busy = resolve.isPending || removeAndAction.isPending || quarantineAndAction.isPending;
+  const commentId = current?.subjectType === 'COMMENT' ? current.subjectId : null;
+  const comment = useQuery({
+    queryKey: ['reported-comment', commentId],
+    queryFn: () => getComment(commentId!),
+    enabled: commentId !== null,
+  });
+
+  const removeCommentAndAction = useMutation({
+    mutationFn: async () => {
+      await removeComment(current!.subjectId, note.trim() || `Reported: ${current!.reason}`);
+      await resolveReport(current!.reportId, 'ACTIONED', note);
+    },
+    onSuccess: afterResolve('Comment removed and report actioned'),
+    onError: (error) => pushToast('error', `Could not remove: ${(error as Error).message}`),
+  });
+
+  const busy =
+    resolve.isPending ||
+    removeAndAction.isPending ||
+    quarantineAndAction.isPending ||
+    removeCommentAndAction.isPending;
 
   return (
     <div className="review">
@@ -138,6 +160,21 @@ export function ReportsQueue({ canRemove }: { canRemove: boolean }) {
                 <div className="stage-empty">
                   <h3>{current.subjectType === 'ACCOUNT' ? 'Reported account' : 'Reported comment'}</h3>
                   <EntityId value={current.subjectId} />
+                  {commentId !== null && comment.isPending && <p className="section-note">Loading…</p>}
+                  {commentId !== null && comment.isError && (
+                    <p className="error-text">{(comment.error as Error).message}</p>
+                  )}
+                  {commentId !== null && comment.data && (
+                    <>
+                      <blockquote className="report-detail">{comment.data.body}</blockquote>
+                      <p className="section-note">
+                        {comment.data.parentCommentId ? 'Reply' : 'Comment'} by{' '}
+                        <EntityId value={comment.data.accountId} /> on video{' '}
+                        <EntityId value={comment.data.videoId} />
+                        {comment.data.deletedAt && ' · already removed'}
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -158,6 +195,15 @@ export function ReportsQueue({ canRemove }: { canRemove: boolean }) {
                 </label>
 
                 <div className="btn-row">
+                  {commentId !== null && (
+                    <button
+                      className="btn-danger"
+                      disabled={busy || !comment.data || comment.data.deletedAt !== null}
+                      onClick={() => removeCommentAndAction.mutate()}
+                    >
+                      {removeCommentAndAction.isPending ? 'Removing…' : 'Remove comment & action'}
+                    </button>
+                  )}
                   <button
                     disabled={busy || current.subjectType !== 'VIDEO'}
                     onClick={() => quarantineAndAction.mutate()}

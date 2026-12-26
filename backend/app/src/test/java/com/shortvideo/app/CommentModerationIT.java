@@ -21,8 +21,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Comments stop being shown while their author is suspended, without anyone deleting them. Against
- * real PostgreSQL.
+ * The two ways a comment stops being shown without its author or the video's owner asking: a
+ * moderator removes it, or its author is suspended. Against real PostgreSQL.
  */
 class CommentModerationIT extends AbstractDatabaseIT {
 
@@ -36,6 +36,45 @@ class CommentModerationIT extends AbstractDatabaseIT {
     @Autowired DurableRevocationWriter revocations;
     @Autowired TransactionTemplate transactions;
     @Autowired JdbcTemplate jdbc;
+
+    @Test
+    void aModeratorRemovesACommentWithItsRepliesAndItIsAuditedOnce() {
+        String video = eligibleVideo();
+        String moderator = account();
+        CommentView parent = social.comment(video, account(), "abuse");
+        social.reply(video, parent.commentId(), account(), "answer");
+
+        social.removeCommentAsModerator(parent.commentId(), moderator, "harassment");
+        social.removeCommentAsModerator(parent.commentId(), moderator, "harassment");
+
+        assertThat(social.listComments(video, null, 0).items()).isEmpty();
+        assertThat(social.countsFor(video).commentCount()).isZero();
+        assertThat(social.commentForModeration(parent.commentId()).body()).isEqualTo("abuse");
+        assertThat(social.commentForModeration(parent.commentId()).deletedAt()).isNotNull();
+        assertThat(jdbc.queryForList(
+                        "SELECT action || ' ' || target_type || ' ' || actor_account_id FROM platform.admin_action"
+                                + " WHERE target_id::text = ?",
+                        String.class,
+                        parent.commentId()))
+                .containsExactly("comment.removed COMMENT " + moderator);
+    }
+
+    @Test
+    void aCommentUnderAHeldVideoCanStillBeRemoved() {
+        String video = eligibleVideo();
+        CommentView comment = social.comment(video, account(), "abuse");
+        jdbc.update("UPDATE eligibility.video_eligibility SET is_video_eligible = false WHERE video_id = ?", video);
+
+        social.removeCommentAsModerator(comment.commentId(), account(), "harassment");
+
+        assertThat(social.commentForModeration(comment.commentId()).deletedAt()).isNotNull();
+    }
+
+    @Test
+    void removingACommentThatNeverExistedIsNotFound() {
+        assertThatThrownBy(() -> social.removeCommentAsModerator(account(), account(), "x"))
+                .isInstanceOf(SocialExceptions.CommentNotFound.class);
+    }
 
     @Test
     void aSuspendedAccountsCommentsAreHiddenUntilItIsReinstated() {

@@ -5,6 +5,7 @@ public final class AuditTargets {
 
     public static final String VIDEO = "VIDEO";
     public static final String ACCOUNT = "ACCOUNT";
+    public static final String COMMENT = "COMMENT";
 
     private AuditTargets() {}
 }

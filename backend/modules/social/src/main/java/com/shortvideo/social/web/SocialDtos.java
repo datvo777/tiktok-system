@@ -15,6 +15,8 @@ public final class SocialDtos {
 
     public record CreateCommentRequest(@NotBlank @Size(max = 500) String body) {}
 
+    public record RemoveCommentRequest(@NotBlank @Size(max = 500) String reason) {}
+
     /**
      * @param watchedMs bounded so a client bug (or a tab left open overnight)
      *     cannot write an absurd total into the watch-time signal. 24 hours is

@@ -158,6 +158,13 @@ class SocialRepository {
             WHERE comment_id = ? AND deleted_at IS NULL
             """;
 
+    /** Removed or not: a moderator working a report has to be able to read what was said. */
+    private static final String FIND_COMMENT_FOR_MODERATION = """
+            SELECT comment_id, video_id, account_id, body, created_at, parent_comment_id, deleted_at
+            FROM social.comment
+            WHERE comment_id = ?
+            """;
+
     private static final String SOFT_DELETE_COMMENT = """
             UPDATE social.comment
             SET deleted_at = ?, deleted_by = ?
@@ -661,6 +668,26 @@ class SocialRepository {
                                 rs.getString("video_id"),
                                 rs.getString("account_id"),
                                 rs.getString("parent_comment_id")),
+                        UUID.fromString(commentId))
+                .stream()
+                .findFirst();
+    }
+
+    Optional<ModeratedComment> findForModeration(String commentId) {
+        return jdbc
+                .query(
+                        FIND_COMMENT_FOR_MODERATION,
+                        (rs, rowNum) -> {
+                            Timestamp deletedAt = rs.getTimestamp("deleted_at");
+                            return new ModeratedComment(
+                                    rs.getString("comment_id"),
+                                    rs.getString("video_id"),
+                                    rs.getString("account_id"),
+                                    rs.getString("body"),
+                                    rs.getTimestamp("created_at").toInstant(),
+                                    rs.getString("parent_comment_id"),
+                                    deletedAt == null ? null : deletedAt.toInstant());
+                        },
                         UUID.fromString(commentId))
                 .stream()
                 .findFirst();

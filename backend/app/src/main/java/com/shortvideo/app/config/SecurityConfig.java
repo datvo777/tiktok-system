@@ -131,11 +131,16 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/**").hasRole("ADMIN")
                         // The admin API. Staff roles are judged here, in one place, and again by each controller.
                         //
-                        // A moderator reaches only the routes listed next: the review queue, the report queue and
-                        // quarantine, the reversible hold a report may call for (lifting it, and removal, are
-                        // ADMIN). Everything else under /internal, including a route added later, is
-                        // ADMIN-only until it is deliberately listed here.
-                        .requestMatchers(HttpMethod.GET, "/internal/v1/videos/*", "/internal/v1/reports/open")
+                        // A moderator reaches only the routes listed next: the review queue, the report queue,
+                        // reading and removing a comment, and quarantine, the reversible hold a report may
+                        // call for (lifting it, and removing the video, are ADMIN). Everything else under
+                        // /internal, including a route added later, is ADMIN-only until it is deliberately
+                        // listed here.
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/internal/v1/videos/*",
+                                "/internal/v1/reports/open",
+                                "/internal/v1/comments/*")
                         .access(internalAccess(mfa, Roles.MODERATING))
                         .requestMatchers(
                                 HttpMethod.POST,
@@ -143,7 +148,8 @@ public class SecurityConfig {
                                 "/internal/v1/videos/*/reject",
                                 "/internal/v1/videos/*/quarantine",
                                 "/internal/v1/videos/*/moderator-playback-session",
-                                "/internal/v1/reports/*/resolve")
+                                "/internal/v1/reports/*/resolve",
+                                "/internal/v1/comments/*/remove")
                         .access(internalAccess(mfa, Roles.MODERATING))
                         .requestMatchers("/internal/**")
                         .access(internalAccess(mfa, java.util.Set.of(Roles.ADMIN)))

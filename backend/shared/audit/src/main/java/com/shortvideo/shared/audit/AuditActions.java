@@ -30,6 +30,9 @@ public final class AuditActions {
      */
     public static final String VIDEO_PREVIEWED = "video.previewed";
 
+    /** A moderator taking down a comment. An author or video owner deleting one is not audited. */
+    public static final String COMMENT_REMOVED = "comment.removed";
+
     public static final String APPEAL_APPROVED = "appeal.approved";
     public static final String APPEAL_DENIED = "appeal.denied";
 

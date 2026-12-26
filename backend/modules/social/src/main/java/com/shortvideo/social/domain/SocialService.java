@@ -5,6 +5,10 @@ import com.shortvideo.account.api.AccountView;
 import com.shortvideo.eligibility.api.EligibilityDirectory;
 import com.shortvideo.eligibility.api.PublicEligibility;
 import com.shortvideo.eligibility.api.VideoEligibilityView;
+import com.shortvideo.shared.audit.AdminAction;
+import com.shortvideo.shared.audit.AdminActionRecorder;
+import com.shortvideo.shared.audit.AuditActions;
+import com.shortvideo.shared.audit.AuditTargets;
 import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.shared.events.AggregateTypes;
@@ -46,6 +50,7 @@ public class SocialService implements SocialDirectory {
     private final SocialWriteRateLimiter writeRateLimiter;
     private final DurableRevocationReader revocationReader;
     private final TransactionOperations transactions;
+    private final AdminActionRecorder auditRecorder;
     private final Counter commentReplays;
     private final Counter replyReplays;
 
@@ -63,6 +68,7 @@ public class SocialService implements SocialDirectory {
             SocialWriteRateLimiter writeRateLimiter,
             DurableRevocationReader revocationReader,
             TransactionOperations transactions,
+            AdminActionRecorder auditRecorder,
             MeterRegistry meters) {
         this.repository = repository;
         this.eligibilityDirectory = eligibilityDirectory;
@@ -72,6 +78,7 @@ public class SocialService implements SocialDirectory {
         this.writeRateLimiter = writeRateLimiter;
         this.revocationReader = revocationReader;
         this.transactions = transactions;
+        this.auditRecorder = auditRecorder;
         // Registered up front: a series that first appears already at 1 has no 0 before it, and
         // increase() would miss the first replay after every restart.
         this.commentReplays = replayCounter(meters, "comment");
@@ -432,17 +439,58 @@ public class SocialService implements SocialDirectory {
             // should not be able to probe for comment ids they cannot touch.
             throw new SocialExceptions.CommentNotFound("No such comment on this video");
         }
-        SocialRepository.Hidden hidden = repository.softDeleteComment(
-                videoId, commentId, actorAccountId, comment.parentCommentId() == null);
+        hide(videoId, comment.commentId(), comment.parentCommentId(), actorAccountId);
+    }
+
+    /** What a moderator reads before deciding on a reported comment, removed or not. */
+    @Transactional(readOnly = true)
+    public ModeratedComment commentForModeration(String commentId) {
+        return repository
+                .findForModeration(commentId)
+                .orElseThrow(() -> new SocialExceptions.CommentNotFound("No such comment"));
+    }
+
+    /**
+     * A moderator taking down a comment. Unlike {@link #deleteComment} it does not ask whether the
+     * video is still being served: a comment under a held video is as reportable as any other, and
+     * would be back with the video. Idempotent, and audited only by the call that removed something.
+     */
+    @Transactional
+    public void removeCommentAsModerator(String commentId, String moderatorAccountId, String reason) {
+        ModeratedComment comment = commentForModeration(commentId);
+        if (comment.deletedAt() != null) {
+            return;
+        }
+        SocialRepository.Hidden hidden =
+                hide(comment.videoId(), comment.commentId(), comment.parentCommentId(), moderatorAccountId);
+        if (hidden.total() > 0) {
+            auditRecorder.record(AdminAction.of(
+                    moderatorAccountId,
+                    AuditActions.COMMENT_REMOVED,
+                    AuditTargets.COMMENT,
+                    comment.commentId(),
+                    reason));
+        }
+    }
+
+    /**
+     * Soft-deletes a comment, with its replies when it is top-level, and tells the counts and
+     * notifications. Who may is the caller's question.
+     */
+    private SocialRepository.Hidden hide(
+            String videoId, String commentId, String parentCommentId, String actorAccountId) {
+        SocialRepository.Hidden hidden =
+                repository.softDeleteComment(videoId, commentId, actorAccountId, parentCommentId == null);
         if (hidden.ranked() > 0) {
             appendEngagement(videoId, 0, -hidden.ranked());
         }
         if (hidden.total() > 0) {
             append(
                     EventTypes.SOCIAL_COMMENT_DELETED,
-                    threadOf(comment.commentId(), comment.parentCommentId()),
-                    new SocialEvents.CommentDeleted(videoId, comment.commentId()));
+                    threadOf(commentId, parentCommentId),
+                    new SocialEvents.CommentDeleted(videoId, commentId));
         }
+        return hidden;
     }
 
     /**
