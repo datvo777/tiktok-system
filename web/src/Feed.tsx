@@ -1292,6 +1292,7 @@ function LoadMoreComments({
 }
 
 const REPLIES_POLL_MS = 15_000;
+const REPLIES_RATE_LIMIT_MAX_POLL_MS = 60_000;
 
 /**
  * One top-level comment and, on request, its replies.
@@ -1331,11 +1332,24 @@ function CommentThread({
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     enabled: repliesOpen,
-    // Nothing pushes other people's replies here, so an open thread asks again.
-    refetchInterval: REPLIES_POLL_MS,
+    // A missing parent (404) or throttled address (429) should not be hammered with retries.
+    retry: (failureCount, error) =>
+      !(error instanceof ApiError && (error.status === 404 || error.status === 429)) && failureCount < 2,
+    // Nothing pushes other people's replies here, so an open thread asks again unless the parent
+    // is gone (stop polling) or the server asked us to wait (back off).
+    refetchInterval: (query) => {
+      const error = query.state.error;
+      if (error instanceof ApiError && error.status === 404) return false;
+      if (error instanceof ApiError && error.status === 429) {
+        return Math.min(Math.max(error.retryAfterMs ?? REPLIES_POLL_MS, REPLIES_POLL_MS), REPLIES_RATE_LIMIT_MAX_POLL_MS);
+      }
+      return REPLIES_POLL_MS;
+    },
   });
 
-  const replyRows = replies.data?.pages.flatMap((p) => p.items) ?? [];
+  const repliesGone = replies.error instanceof ApiError && replies.error.status === 404;
+  // A refetch that fails keeps the old data; replies of a removed parent must not stay on screen.
+  const replyRows = repliesGone ? [] : (replies.data?.pages.flatMap((p) => p.items) ?? []);
 
   const submitReply = useMutation({
     mutationFn: () => replyToComment(videoId, comment.commentId, replyText, replyKeys.keyFor(replyText)),
@@ -1420,7 +1434,9 @@ function CommentThread({
           <div className="comment-replies">
             {replies.isPending && <div className="comment-list-state">Loading…</div>}
             {replies.isError && (
-              <div className="status-line is-error">{(replies.error as Error).message}</div>
+              <div className={repliesGone ? 'comment-list-state' : 'status-line is-error'}>
+                {repliesGone ? 'That comment is no longer available.' : (replies.error as Error).message}
+              </div>
             )}
             {replyRows.map((r) => (
               <CommentRow
@@ -1431,7 +1447,7 @@ function CommentThread({
                 videoOwnerId={videoOwnerId}
               />
             ))}
-            {replies.hasNextPage && (
+            {!repliesGone && replies.hasNextPage && (
               <button
                 className="btn-ghost btn-sm comment-more"
                 disabled={replies.isFetchingNextPage}
