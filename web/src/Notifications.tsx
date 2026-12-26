@@ -16,6 +16,7 @@ const TYPE_STYLE: Record<string, { tone: string; icon: React.ReactNode }> = {
   VIDEO_SUSPENDED: { tone: 'tone-danger', icon: <FlagIcon size={18} /> },
   NEW_COMMENT: { tone: 'tone-brand', icon: <CommentIcon size={18} /> },
   COMMENT_REPLY: { tone: 'tone-brand', icon: <CommentIcon size={18} /> },
+  COMMENT_MENTION: { tone: 'tone-brand', icon: <CommentIcon size={18} /> },
   NEW_FOLLOWER: { tone: 'tone-brand', icon: <UsersIcon size={18} /> },
   NEW_LIKE: { tone: 'tone-brand', icon: <HeartIcon size={18} filled /> },
 };

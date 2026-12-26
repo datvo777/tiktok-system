@@ -3,6 +3,7 @@ package com.shortvideo.notification.domain;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -13,6 +14,7 @@ import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.inbox.InboxGuard;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -127,5 +129,39 @@ class SocialNotificationListenerTest {
         verify(notifications).create(
                 eq("a1"), eq("COMMENT_REPLY"), anyString(), eq("v1"), eq("reply:r1:pc1:" + t.getEpochSecond() / 3600),
                 eq(new CommentReference(null, "pc1")));
+    }
+
+    @Test
+    void aMentionNotifiesEveryoneNamedExceptTheAuthorAndWhoeverAlreadyHears() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+        when(accounts.find(anyString())).thenReturn(Optional.empty());
+        Instant t = Instant.parse("2026-12-19T10:05:00Z");
+
+        listener.onSocialEvent(eventAt(
+                EventTypes.SOCIAL_COMMENT_REPLIED, t,
+                Map.of("videoId", "v1", "replierId", "r1", "parentAuthorId", "a1", "parentCommentId", "pc1",
+                        "commentId", "c1", "mentionedAccountIds", List.of("r1", "a1", "m1"))));
+
+        verify(notifications).create(
+                eq("m1"), eq("COMMENT_MENTION"), anyString(), eq("v1"),
+                eq("mention:r1:v1:" + t.getEpochSecond() / 3600), eq(new CommentReference("c1", "pc1")));
+        verify(notifications, never()).create(eq("r1"), anyString(), anyString(), anyString(), anyString(), any());
+        verify(notifications, never())
+                .create(eq("a1"), eq("COMMENT_MENTION"), anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void theVideoOwnerNamedInACommentOnTheirVideoHearsOfItOnce() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+        when(accounts.find(anyString())).thenReturn(Optional.empty());
+
+        listener.onSocialEvent(event(
+                EventTypes.SOCIAL_VIDEO_COMMENTED,
+                Map.of("videoId", "v1", "commenterId", "c1", "videoOwnerId", "o1", "commentId", "cm1",
+                        "mentionedAccountIds", List.of("o1"))));
+
+        verify(notifications).create(eq("o1"), eq("NEW_COMMENT"), anyString(), eq("v1"), anyString(), any());
+        verify(notifications, never())
+                .create(anyString(), eq("COMMENT_MENTION"), anyString(), anyString(), anyString(), any());
     }
 }

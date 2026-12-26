@@ -7,6 +7,7 @@ import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.events.Topics;
 import com.shortvideo.shared.inbox.InboxGuard;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,7 +15,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Notifies a creator of new likes, comments, replies and followers (brief section 20, Milestone 7). */
+/** Notifies people of new likes, comments, replies, mentions and followers (brief section 20, Milestone 7). */
 @Component
 class SocialNotificationListener {
 
@@ -66,6 +67,7 @@ class SocialNotificationListener {
                                 burstKey("comment", commenterId, videoId, envelope),
                                 new CommentReference((String) p.get("commentId"), null));
                     }
+                    notifyMentioned(envelope, commenterId, videoOwnerId, null);
                 }
                 case EventTypes.SOCIAL_COMMENT_REPLIED -> {
                     String replierId = (String) p.get("replierId");
@@ -81,6 +83,7 @@ class SocialNotificationListener {
                                 new CommentReference(
                                         (String) p.get("commentId"), (String) p.get("parentCommentId")));
                     }
+                    notifyMentioned(envelope, replierId, parentAuthorId, (String) p.get("parentCommentId"));
                 }
                 case EventTypes.SOCIAL_COMMENT_DELETED ->
                     notificationService.retractForComment((String) p.get("commentId"));
@@ -107,6 +110,36 @@ class SocialNotificationListener {
         } catch (Exception e) {
             log.warn("Failed to apply social event to notifications; will retry on redelivery", e);
             throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Tells each person named in a comment or reply. The author is skipped, and so is
+     * {@code alreadyNotified}, who hears of the same comment as a comment on their video or a reply
+     * to theirs. An event written before mentions were carried has none.
+     */
+    private void notifyMentioned(
+            EventEnvelope<Map<String, Object>> envelope,
+            String authorId,
+            String alreadyNotified,
+            String parentCommentId) {
+        Map<String, Object> p = envelope.payload();
+        if (!(p.get("mentionedAccountIds") instanceof List<?> mentioned)) {
+            return;
+        }
+        String videoId = (String) p.get("videoId");
+        for (Object id : mentioned) {
+            String recipientId = (String) id;
+            if (recipientId.equals(authorId) || recipientId.equals(alreadyNotified)) {
+                continue;
+            }
+            notificationService.create(
+                    recipientId,
+                    "COMMENT_MENTION",
+                    displayName(authorId) + " mentioned you in a comment.",
+                    videoId,
+                    burstKey("mention", authorId, videoId, envelope),
+                    new CommentReference((String) p.get("commentId"), parentCommentId));
         }
     }
 

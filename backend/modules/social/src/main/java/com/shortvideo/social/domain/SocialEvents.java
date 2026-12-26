@@ -1,5 +1,7 @@
 package com.shortvideo.social.domain;
 
+import java.util.List;
+
 /**
  * Canonical fact payloads (brief section 10) for the Social module's own
  * topic. Likes/comments/follows are append-only facts, not an evolving state
@@ -10,7 +12,13 @@ package com.shortvideo.social.domain;
  */
 public final class SocialEvents {
 
-    public record VideoCommented(String videoId, String commenterId, String videoOwnerId, String commentId) {}
+    /** {@code mentionedAccountIds} are the {@code @handle}s the body resolved to, the author's own included. */
+    public record VideoCommented(
+            String videoId,
+            String commenterId,
+            String videoOwnerId,
+            String commentId,
+            List<String> mentionedAccountIds) {}
 
     /**
      * {@code parentAuthorId} is the person to notify — the author of the comment
@@ -23,7 +31,8 @@ public final class SocialEvents {
             String parentAuthorId,
             String videoOwnerId,
             String parentCommentId,
-            String commentId) {}
+            String commentId,
+            List<String> mentionedAccountIds) {}
 
     /**
      * A comment or reply was removed. For a top-level comment its replies went with it, and are

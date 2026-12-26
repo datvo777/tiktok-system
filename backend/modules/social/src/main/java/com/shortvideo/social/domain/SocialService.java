@@ -178,7 +178,8 @@ public class SocialService implements SocialDirectory {
         append(
                 EventTypes.SOCIAL_VIDEO_COMMENTED,
                 comment.commentId(),
-                new SocialEvents.VideoCommented(videoId, accountId, videoOwnerId, comment.commentId()));
+                new SocialEvents.VideoCommented(
+                        videoId, accountId, videoOwnerId, comment.commentId(), mentionedIds(comment)));
         return comment;
     }
 
@@ -223,7 +224,13 @@ public class SocialService implements SocialDirectory {
                 EventTypes.SOCIAL_COMMENT_REPLIED,
                 parentCommentId,
                 new SocialEvents.CommentReplied(
-                        videoId, accountId, parentAuthorId, videoOwnerId, parentCommentId, reply.commentId()));
+                        videoId,
+                        accountId,
+                        parentAuthorId,
+                        videoOwnerId,
+                        parentCommentId,
+                        reply.commentId(),
+                        mentionedIds(reply)));
         return reply;
     }
 
@@ -242,6 +249,10 @@ public class SocialService implements SocialDirectory {
         return repository
                 .addCommentOnce(videoId, accountId, body, parentCommentId, mentions, byOwner, key)
                 .orElse(null);
+    }
+
+    private static List<String> mentionedIds(CommentView comment) {
+        return comment.mentions().stream().map(CommentMention::accountId).toList();
     }
 
     /**

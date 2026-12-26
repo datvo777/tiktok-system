@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -130,6 +131,12 @@ class SocialServiceTest {
         CommentView comment = service.comment(videoId, commenterId, "cam on @dat nhe!");
 
         assertThat(comment.mentions()).containsExactly(new CommentMention("dat", mentionedId));
+        ArgumentCaptor<EventEnvelope<?>> events = ArgumentCaptor.captor();
+        verify(outboxWriter, atLeastOnce()).append(events.capture());
+        assertThat(events.getAllValues())
+                .filteredOn(e -> e.eventType().equals(EventTypes.SOCIAL_VIDEO_COMMENTED))
+                .extracting(e -> ((SocialEvents.VideoCommented) e.payload()).mentionedAccountIds())
+                .containsExactly(List.of(mentionedId));
     }
 
     /** A mention that resolves to nobody is dropped rather than failing the comment. */
