@@ -1,9 +1,12 @@
 package com.shortvideo.social.web;
 
 import com.shortvideo.shared.security.AuthenticatedAccount;
+import com.shortvideo.shared.security.ClientIpResolver;
+import com.shortvideo.social.domain.CommentReadRateLimiter;
 import com.shortvideo.social.domain.SocialService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -29,9 +32,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class VideoCommentController {
 
     private final SocialService socialService;
+    private final CommentReadRateLimiter commentReadRateLimiter;
+    private final ClientIpResolver clientIpResolver;
 
-    public VideoCommentController(SocialService socialService) {
+    public VideoCommentController(
+            SocialService socialService,
+            CommentReadRateLimiter commentReadRateLimiter,
+            ClientIpResolver clientIpResolver) {
         this.socialService = socialService;
+        this.commentReadRateLimiter = commentReadRateLimiter;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @PostMapping("/{videoId}/comments")
@@ -45,22 +55,25 @@ public class VideoCommentController {
         return ResponseEntity.status(201).body(SocialDtos.CommentResponse.from(comment));
     }
 
-    /** Public: reading a published video's comments needs no account. */
+    /** Public: reading a published video's comments needs no account. Limited per address. */
     @GetMapping("/{videoId}/comments")
     @Operation(summary = "List top-level comments on a video, newest first")
     public ResponseEntity<SocialDtos.CommentListResponse> listComments(
             @PathVariable UUID videoId,
             @RequestParam(required = false) String cursor,
-            @RequestParam(defaultValue = "0") @Min(0) @Max(100) int limit) {
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100) int limit,
+            HttpServletRequest request) {
+        commentReadRateLimiter.checkAllowed(clientIpResolver.resolve(request));
         return ResponseEntity.ok(
                 SocialDtos.CommentListResponse.from(socialService.listComments(videoId.toString(), cursor, limit)));
     }
 
-    /** Public like the list it is part of. */
+    /** Public like the list it is part of. Limited per address. */
     @GetMapping("/{videoId}/comments/{commentId}")
     @Operation(summary = "One comment or reply with the thread it belongs to, for a link to it")
     public ResponseEntity<SocialDtos.CommentThreadResponse> commentThread(
-            @PathVariable UUID videoId, @PathVariable UUID commentId) {
+            @PathVariable UUID videoId, @PathVariable UUID commentId, HttpServletRequest request) {
+        commentReadRateLimiter.checkAllowed(clientIpResolver.resolve(request));
         return ResponseEntity.ok(SocialDtos.CommentThreadResponse.from(
                 socialService.commentThread(videoId.toString(), commentId.toString())));
     }
@@ -93,13 +106,16 @@ public class VideoCommentController {
         return ResponseEntity.status(201).body(SocialDtos.CommentResponse.from(reply));
     }
 
+    /** Public like the list it is part of. Limited per address. */
     @GetMapping("/{videoId}/comments/{commentId}/replies")
     @Operation(summary = "List replies to a comment, oldest first")
     public ResponseEntity<SocialDtos.CommentListResponse> listReplies(
             @PathVariable UUID videoId,
             @PathVariable UUID commentId,
             @RequestParam(required = false) String cursor,
-            @RequestParam(defaultValue = "0") @Min(0) @Max(100) int limit) {
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100) int limit,
+            HttpServletRequest request) {
+        commentReadRateLimiter.checkAllowed(clientIpResolver.resolve(request));
         return ResponseEntity.ok(SocialDtos.CommentListResponse.from(
                 socialService.listReplies(videoId.toString(), commentId.toString(), cursor, limit)));
     }
