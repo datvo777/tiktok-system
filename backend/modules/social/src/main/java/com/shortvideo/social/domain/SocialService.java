@@ -218,6 +218,7 @@ public class SocialService implements SocialDirectory {
         // parent, so this reply cannot slip past a removal of it.
         String parentAuthorId = repository
                 .lockTopLevelCommentAuthor(parentCommentId, videoId)
+                .filter(author -> !isSuspended(author))
                 .orElseThrow(() -> new SocialExceptions.CommentNotFound("No such comment on this video"));
 
         String key = normalizeKey(idempotencyKey);
@@ -331,19 +332,22 @@ public class SocialService implements SocialDirectory {
         // it is dropped before the page is returned.
         List<CommentView> rows =
                 repository.listComments(videoId, CommentCursors.decode(cursor), size + 1);
-        return withAuthorNames(CommentPage.of(rows, size));
+        return withAuthorNames(withoutSuspendedAuthors(CommentPage.of(rows, size)));
     }
 
     @Transactional(readOnly = true)
     public CommentPage listReplies(String videoId, String parentCommentId, String cursor, int limit) {
         requireEligible(videoId);
-        if (repository.topLevelCommentAuthor(parentCommentId, videoId).isEmpty()) {
+        if (repository
+                .topLevelCommentAuthor(parentCommentId, videoId)
+                .filter(author -> !isSuspended(author))
+                .isEmpty()) {
             throw new SocialExceptions.CommentNotFound("No such comment on this video");
         }
         int size = boundedPageSize(limit);
         List<CommentView> rows =
                 repository.listReplies(parentCommentId, CommentCursors.decode(cursor), size + 1);
-        return withAuthorNames(CommentPage.of(rows, size));
+        return withAuthorNames(withoutSuspendedAuthors(CommentPage.of(rows, size)));
     }
 
     /**
@@ -364,7 +368,33 @@ public class SocialService implements SocialDirectory {
     private CommentView liveComment(String videoId, String commentId) {
         return repository
                 .findLiveComment(videoId, commentId)
+                .filter(comment -> !isSuspended(comment.accountId()))
                 .orElseThrow(() -> new SocialExceptions.CommentNotFound("No such comment on this video"));
+    }
+
+    /**
+     * A suspended account's comments are not shown, and come back if it is reinstated: nothing is
+     * written, the revocation record is asked on each read, as search and the feed do.
+     */
+    private boolean isSuspended(String accountId) {
+        return revocationReader.isActive(RevocationSubjects.ACCOUNT, accountId);
+    }
+
+    /** Applied after the cursor is taken, so a page can be short, or empty, and still have a next one. */
+    private CommentPage withoutSuspendedAuthors(CommentPage page) {
+        if (page.items().isEmpty()) {
+            return page;
+        }
+        Set<String> suspended = revocationReader.activeAmong(
+                RevocationSubjects.ACCOUNT,
+                page.items().stream().map(CommentView::accountId).distinct().toList());
+        if (suspended.isEmpty()) {
+            return page;
+        }
+        List<CommentView> visible = page.items().stream()
+                .filter(c -> !suspended.contains(c.accountId()))
+                .toList();
+        return new CommentPage(visible, page.nextCursor(), Map.of(), Map.of());
     }
 
     private static int boundedPageSize(int requested) {

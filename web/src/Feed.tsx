@@ -1217,7 +1217,7 @@ function FeedSlide({
                 videoOwnerId={item.creatorId}
               />
             )}
-            {!comments.isPending && !focusedThread && commentRows.length === 0 && (
+            {!comments.isPending && !comments.hasNextPage && !focusedThread && commentRows.length === 0 && (
               <div className="comment-list-state">No comments yet. Be the first to say something.</div>
             )}
             {commentRows.map((c) => (
