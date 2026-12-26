@@ -58,6 +58,18 @@ groups:
             or the application's Redis when unset) and the "Feed cache" warnings in the backend log.
             Watch feed_ranking_build_seconds_count and the Hikari pool.
 
+      - alert: RateLimiterFailingOpen
+        # The limiters allow every attempt while their Redis is unreachable, so no request fails.
+        expr: increase(ratelimit_unavailable_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Rate limits are not being enforced
+          description: >-
+            Login, registration, upload, publish and comment limits are letting every attempt through.
+            Check the application's Redis and the "Rate limiter unavailable" warnings in the backend log.
+
       - alert: UploadCleanupFailing
         # Failed with nothing reaped in the same window: stuck, not just one bad session.
         expr: increase(upload_cleanup_failed_total[30m]) > 0 and increase(upload_cleanup_reaped_total[30m]) == 0

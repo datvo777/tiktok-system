@@ -1,5 +1,7 @@
 package com.shortvideo.shared.security;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,8 +28,12 @@ public class IpRateLimiter {
 
     private final StringRedisTemplate redis;
 
-    public IpRateLimiter(StringRedisTemplate redis) {
+    private final Counter unavailable;
+
+    public IpRateLimiter(StringRedisTemplate redis, MeterRegistry meters) {
         this.redis = redis;
+        // Registered up front so that the alert on it has a zero to rise from.
+        this.unavailable = Counter.builder("ratelimit.unavailable").register(meters);
     }
 
     /** @return the count after incrementing, or 0 when Redis is unreachable (fail open). */
@@ -42,6 +48,7 @@ public class IpRateLimiter {
             }
             return count == null ? 0 : count;
         } catch (RuntimeException e) {
+            unavailable.increment();
             log.warn("Rate limiter unavailable for key {}; allowing attempt: {}", key, e.getMessage());
             return 0;
         }
