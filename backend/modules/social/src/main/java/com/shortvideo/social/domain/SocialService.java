@@ -167,7 +167,7 @@ public class SocialService implements SocialDirectory {
         String videoOwnerId = requireEligible(videoId).creatorId();
         String key = normalizeKey(idempotencyKey);
         boolean byOwner = accountId.equals(videoOwnerId);
-        CommentView comment = insertComment(videoId, accountId, body, null, byOwner, key);
+        CommentView comment = insertComment(videoId, accountId, body, null, resolveMentions(body), byOwner, key);
         if (comment == null) {
             return replayOf(accountId, key, videoId, body, null);
         }
@@ -202,6 +202,8 @@ public class SocialService implements SocialDirectory {
     private CommentView addReply(
             String videoId, String parentCommentId, String accountId, String body, String idempotencyKey) {
         String videoOwnerId = requireEligible(videoId).creatorId();
+        // Before the lock below, so that a removal of the parent does not wait on this lookup too.
+        List<CommentMention> mentions = resolveMentions(body);
         // One query both validates the parent and yields the person to notify. It also holds the
         // parent, so this reply cannot slip past a removal of it.
         String parentAuthorId = repository
@@ -210,7 +212,7 @@ public class SocialService implements SocialDirectory {
 
         String key = normalizeKey(idempotencyKey);
         boolean byOwner = accountId.equals(videoOwnerId);
-        CommentView reply = insertComment(videoId, accountId, body, parentCommentId, byOwner, key);
+        CommentView reply = insertComment(videoId, accountId, body, parentCommentId, mentions, byOwner, key);
         if (reply == null) {
             return replayOf(accountId, key, videoId, body, parentCommentId);
         }
@@ -231,9 +233,9 @@ public class SocialService implements SocialDirectory {
             String accountId,
             String body,
             String parentCommentId,
+            List<CommentMention> mentions,
             boolean byOwner,
             String key) {
-        List<CommentMention> mentions = resolveMentions(body);
         if (key == null) {
             return repository.addComment(videoId, accountId, body, parentCommentId, mentions, byOwner);
         }
