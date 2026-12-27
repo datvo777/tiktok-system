@@ -63,6 +63,32 @@ class SocialNotificationListenerTest {
         verify(notifications).create(eq("o1"), eq("NEW_LIKE"), anyString(), eq("v2"), eq("like:l1:v2"));
     }
 
+    /** Follow, unfollow, follow: two follow events from the same person produce the same key. */
+    @Test
+    void aFollowNamesItsFollowerSoFollowingAgainIsTheSameNotification() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+        when(accounts.find(anyString())).thenReturn(Optional.empty());
+        Map<String, Object> followed = Map.of("followerId", "f1", "followeeId", "c1");
+
+        listener.onSocialEvent(event(EventTypes.SOCIAL_CREATOR_FOLLOWED, followed));
+        listener.onSocialEvent(event(EventTypes.SOCIAL_CREATOR_FOLLOWED, followed));
+
+        verify(notifications, org.mockito.Mockito.times(2))
+                .create(eq("c1"), eq("NEW_FOLLOWER"), anyString(), eq(null), eq("follow:f1"));
+    }
+
+    @Test
+    void aDifferentFollowerOrFolloweeIsNotMerged() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+        when(accounts.find(anyString())).thenReturn(Optional.empty());
+
+        listener.onSocialEvent(event(EventTypes.SOCIAL_CREATOR_FOLLOWED, Map.of("followerId", "f2", "followeeId", "c1")));
+        listener.onSocialEvent(event(EventTypes.SOCIAL_CREATOR_FOLLOWED, Map.of("followerId", "f1", "followeeId", "c2")));
+
+        verify(notifications).create(eq("c1"), eq("NEW_FOLLOWER"), anyString(), eq(null), eq("follow:f2"));
+        verify(notifications).create(eq("c2"), eq("NEW_FOLLOWER"), anyString(), eq(null), eq("follow:f1"));
+    }
+
     private String eventAt(String type, Instant at, Map<String, Object> payload) throws Exception {
         return mapper.writeValueAsString(new EventEnvelope<>(
                 UUID.randomUUID(), type, 1, "SOCIAL", UUID.randomUUID().toString(), 1L, at, "p", "m", "c", null, payload));

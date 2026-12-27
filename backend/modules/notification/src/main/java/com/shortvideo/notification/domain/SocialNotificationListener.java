@@ -101,9 +101,16 @@ class SocialNotificationListener {
                             "like:" + likerId + ":" + videoId);
                 }
                 case EventTypes.SOCIAL_CREATOR_FOLLOWED -> {
-                    String followerName = displayName((String) p.get("followerId"));
+                    // The producer drops self-follows and repeat follows, but a follow taken back
+                    // and given again is a new event each time. One person following a creator is
+                    // one notification, however many times they do it.
+                    String followerId = (String) p.get("followerId");
                     notificationService.create(
-                            (String) p.get("followeeId"), "NEW_FOLLOWER", followerName + " followed you.", null);
+                            (String) p.get("followeeId"),
+                            "NEW_FOLLOWER",
+                            displayName(followerId) + " followed you.",
+                            null,
+                            "follow:" + followerId);
                 }
                 default -> { /* not relevant to notifications */ }
             }
