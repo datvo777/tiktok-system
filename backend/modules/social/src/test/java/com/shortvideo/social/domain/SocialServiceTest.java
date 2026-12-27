@@ -86,6 +86,71 @@ class SocialServiceTest {
         assertThat(suspended.getMessage()).isEqualTo(unknown.getMessage());
     }
 
+    private static AccountView activeAccount(String accountId) {
+        return new AccountView(accountId, "Some Name", "handle", null, AccountState.ACTIVE, 1L, Instant.now());
+    }
+
+    @Test
+    void selfFollowIsRefusedWithoutTouchingRateLimiterDatabaseOrOutbox() {
+        SocialRepository repo = mock(SocialRepository.class);
+        AccountDirectory accountDirectory = mock(AccountDirectory.class);
+        OutboxWriter outboxWriter = mock(OutboxWriter.class);
+        SocialWriteRateLimiter rateLimiter = mock(SocialWriteRateLimiter.class);
+        SocialService svc = new SocialService(
+                repo, null, accountDirectory, outboxWriter, null, rateLimiter,
+                mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(),
+                mock(com.shortvideo.shared.audit.AdminActionRecorder.class),
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        String accountId = UUID.randomUUID().toString();
+
+        assertThat(catchThrowable(() -> svc.follow(accountId, accountId)))
+                .isInstanceOf(SocialExceptions.CannotFollowSelf.class);
+        org.mockito.Mockito.verifyNoInteractions(rateLimiter, accountDirectory, repo, outboxWriter);
+    }
+
+    @Test
+    void aNewFollowEmitsCreatorFollowedEvent() {
+        SocialRepository repo = mock(SocialRepository.class);
+        AccountDirectory accountDirectory = mock(AccountDirectory.class);
+        OutboxWriter outboxWriter = mock(OutboxWriter.class);
+        SocialService svc = new SocialService(
+                repo, null, accountDirectory, outboxWriter, null, mock(SocialWriteRateLimiter.class),
+                mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(),
+                mock(com.shortvideo.shared.audit.AdminActionRecorder.class),
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        String followerId = UUID.randomUUID().toString();
+        String followeeId = UUID.randomUUID().toString();
+        when(accountDirectory.find(followeeId)).thenReturn(Optional.of(activeAccount(followeeId)));
+        when(repo.follow(followerId, followeeId)).thenReturn(true);
+
+        svc.follow(followerId, followeeId);
+
+        ArgumentCaptor<EventEnvelope<?>> event = ArgumentCaptor.captor();
+        verify(outboxWriter).append(event.capture());
+        assertThat(event.getValue().eventType()).isEqualTo(EventTypes.SOCIAL_CREATOR_FOLLOWED);
+        assertThat(event.getValue().payload()).isEqualTo(new SocialEvents.CreatorFollowed(followerId, followeeId));
+    }
+
+    @Test
+    void aRepeatedFollowEmitsNothing() {
+        SocialRepository repo = mock(SocialRepository.class);
+        AccountDirectory accountDirectory = mock(AccountDirectory.class);
+        OutboxWriter outboxWriter = mock(OutboxWriter.class);
+        SocialService svc = new SocialService(
+                repo, null, accountDirectory, outboxWriter, null, mock(SocialWriteRateLimiter.class),
+                mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(),
+                mock(com.shortvideo.shared.audit.AdminActionRecorder.class),
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        String followerId = UUID.randomUUID().toString();
+        String followeeId = UUID.randomUUID().toString();
+        when(accountDirectory.find(followeeId)).thenReturn(Optional.of(activeAccount(followeeId)));
+        when(repo.follow(followerId, followeeId)).thenReturn(false);
+
+        svc.follow(followerId, followeeId);
+
+        org.mockito.Mockito.verifyNoInteractions(outboxWriter);
+    }
+
     @Test
     void bothReplayCountersExistAtZeroBeforeAnyReplay() {
         var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
