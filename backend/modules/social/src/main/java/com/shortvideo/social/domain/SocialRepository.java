@@ -1,5 +1,6 @@
 package com.shortvideo.social.domain;
 
+import com.shortvideo.shared.revocation.RevocationSubject;
 import com.shortvideo.social.api.EngagementCounts;
 import com.shortvideo.social.api.SocialCounts;
 import java.sql.Array;
@@ -362,10 +363,22 @@ class SocialRepository {
             WHERE follower_id = ? AND followee_id = ANY(?)
             """;
 
+    /**
+     * Excludes accounts with an active {@code ACCOUNT} revocation (see {@code V3__platform_revocation.sql}).
+     * Follows are kept rather than deleted on suspension so reinstatement restores follower counts,
+     * following counts, and the Following tab, matching how comments, search, and the feed treat
+     * suspended accounts. Uses {@code revocation_active_idx} on {@code (subject_type, subject_id) WHERE active}.
+     */
     private static final String FOLLOWED_CREATORS = """
-            SELECT followee_id FROM social.follow
-            WHERE follower_id = ?
-            ORDER BY created_at DESC
+            SELECT f.followee_id FROM social.follow f
+            WHERE f.follower_id = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM platform.revocation r
+                  WHERE r.subject_type = ?
+                    AND r.subject_id = f.followee_id::text
+                    AND r.active = true
+              )
+            ORDER BY f.created_at DESC
             LIMIT ?
             """;
 
@@ -436,9 +449,27 @@ class SocialRepository {
             WHERE account_id = ? AND video_id = ANY(?)
             """;
 
-    private static final String FOLLOWER_COUNT = "SELECT count(*) FROM social.follow WHERE followee_id = ?";
+    private static final String FOLLOWER_COUNT = """
+            SELECT count(*) FROM social.follow f
+            WHERE f.followee_id = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM platform.revocation r
+                  WHERE r.subject_type = ?
+                    AND r.subject_id = f.follower_id::text
+                    AND r.active = true
+              )
+            """;
 
-    private static final String FOLLOWING_COUNT = "SELECT count(*) FROM social.follow WHERE follower_id = ?";
+    private static final String FOLLOWING_COUNT = """
+            SELECT count(*) FROM social.follow f
+            WHERE f.follower_id = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM platform.revocation r
+                  WHERE r.subject_type = ?
+                    AND r.subject_id = f.followee_id::text
+                    AND r.active = true
+              )
+            """;
 
     private final JdbcTemplate jdbc;
 
@@ -941,17 +972,23 @@ class SocialRepository {
 
     Set<String> followedCreators(String followerId, int limit) {
         // LinkedHashSet keeps the newest-first order the query asked for.
-        return new java.util.LinkedHashSet<>(
-                jdbc.queryForList(FOLLOWED_CREATORS, String.class, UUID.fromString(followerId), limit));
+        return new java.util.LinkedHashSet<>(jdbc.queryForList(
+                FOLLOWED_CREATORS,
+                String.class,
+                UUID.fromString(followerId),
+                RevocationSubject.ACCOUNT.name(),
+                limit));
     }
 
     long followerCount(String accountId) {
-        Long count = jdbc.queryForObject(FOLLOWER_COUNT, Long.class, UUID.fromString(accountId));
+        Long count = jdbc.queryForObject(
+                FOLLOWER_COUNT, Long.class, UUID.fromString(accountId), RevocationSubject.ACCOUNT.name());
         return count == null ? 0 : count;
     }
 
     long followingCount(String accountId) {
-        Long count = jdbc.queryForObject(FOLLOWING_COUNT, Long.class, UUID.fromString(accountId));
+        Long count = jdbc.queryForObject(
+                FOLLOWING_COUNT, Long.class, UUID.fromString(accountId), RevocationSubject.ACCOUNT.name());
         return count == null ? 0 : count;
     }
 }
