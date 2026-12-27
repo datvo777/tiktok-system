@@ -6,7 +6,6 @@ import {
   createPublicSession,
   deleteComment,
   getCommentThread,
-  followCreator,
   getCreatorProfile,
   getFeed,
   getFeedItem,
@@ -20,15 +19,12 @@ import {
   recordView,
   replyToComment,
   submitReport,
-  unfollowCreator,
   unlikeVideo,
   ApiError,
   REPORT_REASONS,
   type CommentResponse,
   type ReportReason,
   type ReportSubjectType,
-  // Aliased: the api type and the profile *component* below share a name.
-  type CreatorProfile as CreatorProfileData,
   type FeedItem,
   type FeedScope,
   type VideoCounts,
@@ -53,6 +49,7 @@ import {
 import { Avatar, formatCount, formatHandle, isSubmitEnter, relativeTime, splitMentions } from './ui';
 import { creatorPath, navigate, shareUrl, videoPath } from './router';
 import { createSubmitKeys } from './idempotency';
+import { creatorQueryKey, useFollowCreator } from './useFollowCreator';
 import { useRequireAccount, useViewer } from './viewer';
 import { dedupeByVideoId, deriveFeedState, shouldPrefetch, slideCount } from './feedState';
 import { attachHls, detachHls } from './Upload';
@@ -546,7 +543,7 @@ function FeedSlide({
   // apart -- an optimistic update aimed at a slightly different key is a silent
   // no-op, which is the failure mode this avoids.
   const countsKey = ['counts', item.videoId] as const;
-  const creatorKey = ['creator', item.creatorId] as const;
+  const creatorKey = creatorQueryKey(item.creatorId);
 
   // The feed carries only a creator id. The profile endpoint has the actual
   // display name and follower count, and react-query keys it per creator, so a
@@ -768,29 +765,7 @@ function FeedSlide({
     onSettled: () => void queryClient.invalidateQueries({ queryKey: countsKey }),
   });
 
-  const follow = useMutation({
-    mutationFn: async (next: boolean) => {
-      if (next) await followCreator(item.creatorId);
-      else await unfollowCreator(item.creatorId);
-      return next;
-    },
-    onMutate: async (next: boolean) => {
-      await queryClient.cancelQueries({ queryKey: creatorKey });
-      const previous = queryClient.getQueryData<CreatorProfileData>(creatorKey);
-      if (previous && previous.following !== next) {
-        queryClient.setQueryData<CreatorProfileData>(creatorKey, {
-          ...previous,
-          following: next,
-          followerCount: Math.max(0, previous.followerCount + (next ? 1 : -1)),
-        });
-      }
-      return { previous };
-    },
-    onError: (_error, _next, context) => {
-      if (context?.previous) queryClient.setQueryData(creatorKey, context.previous);
-    },
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: creatorKey }),
-  });
+  const follow = useFollowCreator(item.creatorId);
 
   // Paged rather than a single fetch: the server caps a page and hands back a
   // cursor, so a busy video's comments are reachable past the first screenful
