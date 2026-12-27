@@ -1,15 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import {
-  followCreator,
-  getCreatorProfile,
-  getCreatorVideos,
-  unfollowCreator,
-  type SearchHit,
-} from './api';
+import { getCreatorProfile, getCreatorVideos, type SearchHit } from './api';
 import { Sheet } from './App';
 import { SearchHitPlayer, VideoThumb } from './SearchPanel';
 import { Avatar, formatCount, formatHandle } from './ui';
+import { creatorQueryKey, useFollowCreator } from './useFollowCreator';
 import { useRequireAccount, useViewer } from './viewer';
 
 /**
@@ -23,12 +18,10 @@ export function CreatorProfile({ creatorId }: { creatorId: string }) {
   const requireAccount = useRequireAccount();
   const [page, setPage] = useState(0);
   const [openVideo, setOpenVideo] = useState<SearchHit | null>(null);
-  const [following, setFollowing] = useState(false);
-  const queryClient = useQueryClient();
   const isSelf = creatorId === viewerId;
 
   const profile = useQuery({
-    queryKey: ['creator', creatorId],
+    queryKey: creatorQueryKey(creatorId),
     queryFn: () => getCreatorProfile(creatorId),
     retry: false,
   });
@@ -39,23 +32,16 @@ export function CreatorProfile({ creatorId }: { creatorId: string }) {
     retry: false,
   });
 
-  // Same reasoning as the feed rail's follow pip: the profile query is the
-  // source of truth until the viewer acts on this button.
+  const follow = useFollowCreator(creatorId);
+  const { reset: resetFollow } = follow;
+  // Clear a previous creator's error if the route switches without unmounting.
   useEffect(() => {
-    if (profile.data) setFollowing(profile.data.following);
-  }, [profile.data]);
+    resetFollow();
+  }, [creatorId, resetFollow]);
 
-  const follow = useMutation({
-    mutationFn: async (next: boolean) => {
-      if (next) await followCreator(creatorId);
-      else await unfollowCreator(creatorId);
-      return next;
-    },
-    onSuccess: (next) => {
-      setFollowing(next);
-      void queryClient.invalidateQueries({ queryKey: ['creator', creatorId] });
-    },
-  });
+  // Read straight from the query cache so the button and follower count stay in
+  // sync with the optimistic mutation (and with the feed rail).
+  const following = profile.data?.following ?? false;
 
   if (profile.isPending) {
     return (
@@ -84,14 +70,21 @@ export function CreatorProfile({ creatorId }: { creatorId: string }) {
           </span>
         </div>
         {!isSelf && (
-          <button
-            className={`btn-primary btn-sm creator-profile-follow${following ? ' is-following' : ''}`}
-            onClick={requireAccount(() => follow.mutate(!following))}
-            disabled={follow.isPending}
-            aria-pressed={following}
-          >
-            {following ? 'Following' : 'Follow'}
-          </button>
+          <>
+            <button
+              className={`btn-primary btn-sm creator-profile-follow${following ? ' is-following' : ''}`}
+              onClick={requireAccount(() => follow.mutate(!following))}
+              disabled={follow.isPending}
+              aria-pressed={following}
+            >
+              {following ? 'Following' : 'Follow'}
+            </button>
+            {follow.isError && (
+              <div className="status-line is-error" role="alert">
+                {(follow.error as Error).message}
+              </div>
+            )}
+          </>
         )}
       </div>
 
