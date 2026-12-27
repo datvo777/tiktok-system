@@ -43,47 +43,51 @@ import org.springframework.transaction.support.TransactionOperations;
  */
 class SocialServiceTest {
 
-    private static AccountView suspendedAccount(String accountId) {
-        return new AccountView(accountId, "Some Name", "handle", null, AccountState.SUSPENDED, 1L, Instant.now());
+    private static AccountView accountInState(String accountId, AccountState state) {
+        return new AccountView(accountId, "Some Name", "handle", null, state, 1L, Instant.now());
     }
 
     @Test
-    void profileForSuspendedAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
+    void profileForNonActiveAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
         SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), mock(com.shortvideo.shared.audit.AdminActionRecorder.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
 
-        String suspendedId = UUID.randomUUID().toString();
-        when(accountDirectory.find(suspendedId)).thenReturn(Optional.of(suspendedAccount(suspendedId)));
-
         String unknownId = UUID.randomUUID().toString();
         when(accountDirectory.find(unknownId)).thenReturn(Optional.empty());
-
-        Throwable suspended = catchThrowable(() -> service.profile(suspendedId, null));
         Throwable unknown = catchThrowable(() -> service.profile(unknownId, null));
-
-        assertThat(suspended).isInstanceOf(SocialExceptions.CreatorNotFound.class);
         assertThat(unknown).isInstanceOf(SocialExceptions.CreatorNotFound.class);
-        assertThat(suspended.getMessage()).isEqualTo(unknown.getMessage());
+
+        for (AccountState state : List.of(AccountState.RESTRICTED, AccountState.SUSPENDED, AccountState.DELETED)) {
+            String nonActiveId = UUID.randomUUID().toString();
+            when(accountDirectory.find(nonActiveId)).thenReturn(Optional.of(accountInState(nonActiveId, state)));
+
+            Throwable refused = catchThrowable(() -> service.profile(nonActiveId, null));
+
+            assertThat(refused).as("state=%s", state).isInstanceOf(SocialExceptions.CreatorNotFound.class);
+            assertThat(refused.getMessage()).as("state=%s", state).isEqualTo(unknown.getMessage());
+        }
     }
 
     @Test
-    void followOfSuspendedAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
+    void followOfNonActiveAndUnknownAccountProduceTheIdenticalNotFoundResponse() {
         AccountDirectory accountDirectory = mock(AccountDirectory.class);
         SocialService service = new SocialService(null, null, accountDirectory, null, null, mock(SocialWriteRateLimiter.class), mock(DurableRevocationReader.class), TransactionOperations.withoutTransaction(), mock(com.shortvideo.shared.audit.AdminActionRecorder.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         String followerId = UUID.randomUUID().toString();
 
-        String suspendedId = UUID.randomUUID().toString();
-        when(accountDirectory.find(suspendedId)).thenReturn(Optional.of(suspendedAccount(suspendedId)));
-
         String unknownId = UUID.randomUUID().toString();
         when(accountDirectory.find(unknownId)).thenReturn(Optional.empty());
-
-        Throwable suspended = catchThrowable(() -> service.follow(followerId, suspendedId));
         Throwable unknown = catchThrowable(() -> service.follow(followerId, unknownId));
-
-        assertThat(suspended).isInstanceOf(SocialExceptions.CreatorNotFound.class);
         assertThat(unknown).isInstanceOf(SocialExceptions.CreatorNotFound.class);
-        assertThat(suspended.getMessage()).isEqualTo(unknown.getMessage());
+
+        for (AccountState state : List.of(AccountState.RESTRICTED, AccountState.SUSPENDED, AccountState.DELETED)) {
+            String nonActiveId = UUID.randomUUID().toString();
+            when(accountDirectory.find(nonActiveId)).thenReturn(Optional.of(accountInState(nonActiveId, state)));
+
+            Throwable refused = catchThrowable(() -> service.follow(followerId, nonActiveId));
+
+            assertThat(refused).as("state=%s", state).isInstanceOf(SocialExceptions.CreatorNotFound.class);
+            assertThat(refused.getMessage()).as("state=%s", state).isEqualTo(unknown.getMessage());
+        }
     }
 
     private static AccountView activeAccount(String accountId) {
