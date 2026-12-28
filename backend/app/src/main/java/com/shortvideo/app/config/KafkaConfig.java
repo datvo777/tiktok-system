@@ -1,16 +1,20 @@
 package com.shortvideo.app.config;
 
 import com.shortvideo.video.domain.VideoExceptions;
+import java.sql.SQLRecoverableException;
+import java.sql.SQLTransientConnectionException;
 import java.util.Map;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.hibernate.exception.JDBCConnectionException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
@@ -88,11 +92,11 @@ public class KafkaConfig {
         backoff.setMaxInterval(30_000L);
 
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backoff);
-        // A MinIO that cannot be asked is not a bad record: the transcode result is good and the
-        // object store will be back. The default ~31 seconds is shorter than a restart or a blip of
-        // any size, and a record that lands in the DLT then has to be replayed by hand while the
-        // watchdog counts down on the video. Give those a longer run, still inside max.poll.interval.
-        handler.setBackOffFunction((record, exception) -> isStoreOutage(exception) ? storeOutageBackoff() : null);
+        // A MinIO or database that cannot be reached is not a bad record: the event is good and
+        // the dependency will be back. The default ~31 seconds is shorter than a restart or a blip
+        // of any size, and a record that lands in the DLT then has to be replayed by hand. Give
+        // those a longer run, still inside max.poll.interval.
+        handler.setBackOffFunction((record, exception) -> isDependencyOutage(exception) ? storeOutageBackoff() : null);
         // These never succeed on retry (malformed payload, bad envelope shape) — send
         // straight to the DLT instead of burning the retry budget on a fixed outcome.
         handler.addNotRetryableExceptions(
@@ -109,9 +113,13 @@ public class KafkaConfig {
         return backoff;
     }
 
-    private static boolean isStoreOutage(Throwable failure) {
+    private static boolean isDependencyOutage(Throwable failure) {
         for (Throwable t = failure; t != null; t = t.getCause() == t ? null : t.getCause()) {
-            if (t instanceof VideoExceptions.AssetStoreUnavailable) {
+            if (t instanceof VideoExceptions.AssetStoreUnavailable
+                    || t instanceof DataAccessResourceFailureException
+                    || t instanceof JDBCConnectionException
+                    || t instanceof SQLTransientConnectionException
+                    || t instanceof SQLRecoverableException) {
                 return true;
             }
         }

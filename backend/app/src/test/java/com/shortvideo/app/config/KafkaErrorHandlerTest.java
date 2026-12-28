@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.JsonParseException;
 import com.shortvideo.video.domain.VideoExceptions;
+import java.sql.SQLTransientConnectionException;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -15,6 +16,8 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.ListenerExecutionFailedException;
@@ -76,6 +79,24 @@ class KafkaErrorHandlerTest {
         assertThat(deliveriesUntilDeadLettered(
                         new VideoExceptions.AssetStoreUnavailable("MinIO down", new RuntimeException())))
                 .isEqualTo(10);
+    }
+
+    @Test
+    void aDatabaseOutageGetsTheSameLongerRun() {
+        assertThat(deliveriesUntilDeadLettered(new DataAccessResourceFailureException("db down")))
+                .isEqualTo(10);
+    }
+
+    @Test
+    void aWrappedConnectionTimeoutGetsTheLongerRun() {
+        assertThat(deliveriesUntilDeadLettered(new SQLTransientConnectionException("pool timeout")))
+                .isEqualTo(10);
+    }
+
+    @Test
+    void aConstraintViolationStillUsesTheOrdinaryRetryBudget() {
+        assertThat(deliveriesUntilDeadLettered(new DataIntegrityViolationException("duplicate")))
+                .isEqualTo(6);
     }
 
     @Test
