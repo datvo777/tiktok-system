@@ -5,6 +5,7 @@ import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.outbox.OutboxWriter;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
@@ -72,6 +73,18 @@ public class NotificationService {
             CommentReference comment) {
         UUID commentId = comment == null ? null : toUuid(comment.commentId());
         UUID parentCommentId = comment == null ? null : toUuid(comment.parentCommentId());
+        if (commentId != null) {
+            List<UUID> ids = distinctSortedIds(commentId, parentCommentId);
+            // Serialise with retractForComment so a concurrent delete cannot slip between the
+            // tombstone check and the notification insert.
+            for (UUID id : ids) {
+                repository.lockComment(id);
+            }
+            if (repository.anyRemovedComment(ids)) {
+                return false;
+            }
+        }
+
         UUID recipient = UUID.fromString(recipientAccountId);
         UUID videoId = toUuid(relatedVideoId);
         UUID notificationId;
@@ -132,18 +145,31 @@ public class NotificationService {
     }
 
     /**
-     * Takes a removed comment, and the replies under it, off every notification. One that still
-     * stands for another comment moves to it; the rest are withdrawn.
+     * Takes a removed comment, and the replies under it, off every notification. Records the removal
+     * even when nothing exists yet, so a comment or reply event arriving late (after an outbox retry
+     * or DLT replay) does not notify for it. One that still stands for another comment moves to it;
+     * the rest are withdrawn.
      */
     @Transactional
     public void retractForComment(String commentId) {
         UUID removed = UUID.fromString(commentId);
+        repository.lockComment(removed);
+        repository.recordRemovedComment(removed);
         List<UUID> affected = repository.lockAbout(removed);
         if (affected.isEmpty()) {
             return;
         }
         repository.removeComment(removed);
         repository.repointOrRetract(affected, Instant.now());
+    }
+
+    private static List<UUID> distinctSortedIds(UUID first, UUID second) {
+        if (second == null || first.equals(second)) {
+            return List.of(first);
+        }
+        return List.of(first, second).stream()
+                .sorted(Comparator.comparing(UUID::toString))
+                .toList();
     }
 
     private static UUID toUuid(String id) {

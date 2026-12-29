@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.shortvideo.shared.outbox.OutboxWriter;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -60,5 +61,69 @@ class NotificationServiceTest {
         assertThat(created).isFalse();
         verify(repository, never()).saveAndFlush(any());
         verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void aCommentAlreadyRemovedIsNotCreatedOrRestored() {
+        NotificationJpaRepository repository = mock(NotificationJpaRepository.class);
+        OutboxWriter outbox = mock(OutboxWriter.class);
+        NotificationService service = new NotificationService(repository, outbox);
+        UUID recipient = UUID.randomUUID();
+        UUID commentId = UUID.randomUUID();
+        when(repository.anyRemovedComment(List.of(commentId))).thenReturn(true);
+
+        boolean created = service.create(
+                recipient.toString(),
+                "NEW_COMMENT",
+                "msg",
+                UUID.randomUUID().toString(),
+                "comment:a:v:1",
+                new CommentReference(commentId.toString(), null));
+
+        assertThat(created).isFalse();
+        verify(repository, never()).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(repository, never()).lockByDedupeKey(any(), any());
+        verify(repository, never()).restoreRetracted(any(), any());
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void aReplyUnderARemovedParentIsNotCreated() {
+        NotificationJpaRepository repository = mock(NotificationJpaRepository.class);
+        OutboxWriter outbox = mock(OutboxWriter.class);
+        NotificationService service = new NotificationService(repository, outbox);
+        UUID recipient = UUID.randomUUID();
+        UUID replyId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        when(repository.anyRemovedComment(any())).thenReturn(true);
+
+        boolean created = service.create(
+                recipient.toString(),
+                "COMMENT_REPLY",
+                "msg",
+                UUID.randomUUID().toString(),
+                "reply:a:p:1",
+                new CommentReference(replyId.toString(), parentId.toString()));
+
+        assertThat(created).isFalse();
+        verify(repository).lockComment(replyId);
+        verify(repository).lockComment(parentId);
+        verify(repository, never()).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void retractForCommentRecordsTheRemovalEvenWhenNoNotificationExistsYet() {
+        NotificationJpaRepository repository = mock(NotificationJpaRepository.class);
+        NotificationService service = new NotificationService(repository, null);
+        UUID removed = UUID.randomUUID();
+        when(repository.lockAbout(removed)).thenReturn(List.of());
+
+        service.retractForComment(removed.toString());
+
+        verify(repository).lockComment(removed);
+        verify(repository).recordRemovedComment(removed);
+        verify(repository, never()).removeComment(any());
+        verify(repository, never()).repointOrRetract(any(), any());
     }
 }

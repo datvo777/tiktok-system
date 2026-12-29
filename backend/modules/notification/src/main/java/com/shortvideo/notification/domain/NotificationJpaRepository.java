@@ -85,6 +85,33 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
             @Param("relatedCommentId") UUID relatedCommentId,
             @Param("now") Instant now);
 
+    /**
+     * Serialises comment creation and removal for the same comment id (across concurrent retries or
+     * DLT replays). Namespaced so it cannot collide with advisory locks in other modules.
+     */
+    @Query(value = """
+            SELECT 1 FROM (
+                SELECT pg_advisory_xact_lock(hashtextextended('notification.comment:' || CAST(:commentId AS text), 0))
+            ) l
+            """, nativeQuery = true)
+    int lockComment(@Param("commentId") UUID commentId);
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            INSERT INTO notification.removed_comment (comment_id)
+            VALUES (:commentId)
+            ON CONFLICT (comment_id) DO NOTHING
+            """, nativeQuery = true)
+    void recordRemovedComment(@Param("commentId") UUID commentId);
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1 FROM notification.removed_comment
+                WHERE comment_id IN (:commentIds)
+            )
+            """, nativeQuery = true)
+    boolean anyRemovedComment(@Param("commentIds") List<UUID> commentIds);
+
     /** Locks the row, so a removal and a new comment folding into it cannot miss each other. */
     @Query(value = """
             SELECT notification_id FROM notification.notification

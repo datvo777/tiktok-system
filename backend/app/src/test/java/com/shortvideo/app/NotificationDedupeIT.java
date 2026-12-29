@@ -15,7 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** A notification with a dedupe key is created once per recipient and key, against real PostgreSQL. */
+/**
+ * Notification deduplication and comment removal ordering against real PostgreSQL.
+ */
 class NotificationDedupeIT extends AbstractDatabaseIT {
 
     @Autowired NotificationService notifications;
@@ -44,6 +46,66 @@ class NotificationDedupeIT extends AbstractDatabaseIT {
         notifications.create(creator, "NEW_COMMENT", "A commented.", null);
 
         assertThat(count(creator)).isEqualTo(2);
+    }
+
+    @Test
+    void aCommentRemovedBeforeItsCreateArrivesDoesNotNotify() {
+        String creator = UUID.randomUUID().toString();
+        String video = UUID.randomUUID().toString();
+        String commentId = UUID.randomUUID().toString();
+
+        notifications.retractForComment(commentId);
+        boolean created = notifications.create(
+                creator,
+                "NEW_COMMENT",
+                "A commented on your video.",
+                video,
+                "comment:a:" + video + ":1",
+                new CommentReference(commentId, null));
+
+        assertThat(created).isFalse();
+        assertThat(count(creator)).isZero();
+    }
+
+    @Test
+    void aReplyWhoseParentWasRemovedBeforeItArrivesDoesNotNotify() {
+        String parentAuthor = UUID.randomUUID().toString();
+        String video = UUID.randomUUID().toString();
+        String parentId = UUID.randomUUID().toString();
+        String replyId = UUID.randomUUID().toString();
+
+        notifications.retractForComment(parentId);
+        boolean created = notifications.create(
+                parentAuthor,
+                "COMMENT_REPLY",
+                "B replied to your comment.",
+                video,
+                "reply:b:" + parentId + ":1",
+                new CommentReference(replyId, parentId));
+
+        assertThat(created).isFalse();
+        assertThat(count(parentAuthor)).isZero();
+    }
+
+    @Test
+    void aLateCommentRemovedEarlierDoesNotRestoreARetractedNotification() {
+        String creator = UUID.randomUUID().toString();
+        String video = UUID.randomUUID().toString();
+        String key = "comment:a:" + video + ":1";
+        String first = UUID.randomUUID().toString();
+        String lateRemoved = UUID.randomUUID().toString();
+
+        assertThat(notifications.create(
+                        creator, "NEW_COMMENT", "A commented.", video, key, new CommentReference(first, null)))
+                .isTrue();
+        notifications.retractForComment(first);
+        notifications.retractForComment(lateRemoved);
+
+        boolean created = notifications.create(
+                creator, "NEW_COMMENT", "A commented.", video, key, new CommentReference(lateRemoved, null));
+
+        assertThat(created).isFalse();
+        assertThat(notifications.listForRecipient(creator, null, 0).items()).isEmpty();
     }
 
     @Test
@@ -87,6 +149,52 @@ class NotificationDedupeIT extends AbstractDatabaseIT {
                             Long.class,
                             creator))
                     .isEqualTo(4);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentCreateAndRetractForTheSameCommentLeavesNoVisibleNotification() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 10; i++) {
+                String creator = UUID.randomUUID().toString();
+                String video = UUID.randomUUID().toString();
+                String commentId = UUID.randomUUID().toString();
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+
+                Future<Boolean> createFuture = pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return notifications.create(
+                            creator,
+                            "NEW_COMMENT",
+                            "A commented.",
+                            video,
+                            "comment:race:" + video + ":1",
+                            new CommentReference(commentId, null));
+                });
+                Future<?> retractFuture = pool.submit(() -> {
+                    ready.countDown();
+                    try {
+                        start.await();
+                    } catch (InterruptedException e) {
+                        throw new RuntimeException(e);
+                    }
+                    notifications.retractForComment(commentId);
+                });
+
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                start.countDown();
+                createFuture.get(15, TimeUnit.SECONDS);
+                retractFuture.get(15, TimeUnit.SECONDS);
+
+                assertThat(notifications.listForRecipient(creator, null, 0).items())
+                        .as("iteration %d", i)
+                        .isEmpty();
+            }
         } finally {
             pool.shutdownNow();
         }
