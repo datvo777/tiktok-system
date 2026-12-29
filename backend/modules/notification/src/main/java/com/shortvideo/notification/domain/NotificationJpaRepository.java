@@ -54,9 +54,36 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
             """)
     int markAllRead(@Param("recipientId") UUID recipientAccountId);
 
-    boolean existsByRecipientAccountIdAndDedupeKey(UUID recipientAccountId, String dedupeKey);
-
     long countByRecipientAccountIdAndReadIsFalseAndRetractedAtIsNull(UUID recipientAccountId);
+
+    /**
+     * Inserts a keyed notification without failing when another thread inserts the same key at the
+     * same time. In PostgreSQL a unique-violation error aborts the whole transaction (including the
+     * inbox claim) and forces a Kafka retry that blocks the partition.
+     *
+     * @return 1 when a row was inserted, 0 when the key already existed for this recipient
+     */
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            INSERT INTO notification.notification (
+                notification_id, recipient_account_id, type, message, related_video_id,
+                dedupe_key, related_comment_id, read, aggregate_version, created_at, updated_at
+            ) VALUES (
+                :notificationId, :recipientId, :type, :message, CAST(:relatedVideoId AS uuid),
+                :dedupeKey, CAST(:relatedCommentId AS uuid), false, 0,
+                CAST(:now AS timestamptz), CAST(:now AS timestamptz)
+            )
+            ON CONFLICT (recipient_account_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+            """, nativeQuery = true)
+    int insertIfAbsent(
+            @Param("notificationId") UUID notificationId,
+            @Param("recipientId") UUID recipientAccountId,
+            @Param("type") String type,
+            @Param("message") String message,
+            @Param("relatedVideoId") UUID relatedVideoId,
+            @Param("dedupeKey") String dedupeKey,
+            @Param("relatedCommentId") UUID relatedCommentId,
+            @Param("now") Instant now);
 
     /** Locks the row, so a removal and a new comment folding into it cannot miss each other. */
     @Query(value = """

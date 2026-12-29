@@ -73,42 +73,55 @@ public class NotificationService {
         UUID commentId = comment == null ? null : toUuid(comment.commentId());
         UUID parentCommentId = comment == null ? null : toUuid(comment.parentCommentId());
         UUID recipient = UUID.fromString(recipientAccountId);
-        if (dedupeKey != null && repository.existsByRecipientAccountIdAndDedupeKey(recipient, dedupeKey)) {
-            if (commentId != null) {
-                repository.lockByDedupeKey(recipient, dedupeKey).ifPresent(existing -> {
-                    repository.addComment(existing, commentId, parentCommentId);
-                    repository.restoreRetracted(existing, commentId);
-                });
+        UUID videoId = toUuid(relatedVideoId);
+        UUID notificationId;
+        long aggregateVersion;
+        if (dedupeKey != null) {
+            notificationId = UUID.randomUUID();
+            int inserted = repository.insertIfAbsent(
+                    notificationId, recipient, type, message, videoId, dedupeKey, commentId, Instant.now());
+            if (inserted == 0) {
+                if (commentId != null) {
+                    repository.lockByDedupeKey(recipient, dedupeKey).ifPresent(existing -> {
+                        repository.addComment(existing, commentId, parentCommentId);
+                        repository.restoreRetracted(existing, commentId);
+                    });
+                }
+                return false;
             }
-            return false;
+            aggregateVersion = 0L;
+        } else {
+            NotificationEntity entity = new NotificationEntity(
+                    UUID.randomUUID(),
+                    recipient,
+                    type,
+                    message,
+                    videoId,
+                    null);
+            entity.refersTo(commentId);
+            NotificationEntity saved = repository.saveAndFlush(entity);
+            notificationId = saved.getNotificationId();
+            aggregateVersion = saved.getAggregateVersion();
         }
-        NotificationEntity entity = new NotificationEntity(
-                UUID.randomUUID(),
-                recipient,
-                type,
-                message,
-                relatedVideoId == null ? null : UUID.fromString(relatedVideoId),
-                dedupeKey);
-        entity.refersTo(commentId);
-        NotificationEntity saved = repository.saveAndFlush(entity);
+
         if (commentId != null) {
-            repository.addComment(saved.getNotificationId(), commentId, parentCommentId);
+            repository.addComment(notificationId, commentId, parentCommentId);
         }
 
         var payload = new NotificationEvents.NotificationCreated(
-                saved.getNotificationId().toString(),
-                saved.getRecipientAccountId().toString(),
-                saved.getType(),
-                saved.getMessage(),
-                saved.getRelatedVideoId() == null ? null : saved.getRelatedVideoId().toString());
+                notificationId.toString(),
+                recipient.toString(),
+                type,
+                message,
+                videoId == null ? null : videoId.toString());
 
         outboxWriter.append(new EventEnvelope<>(
                 UUID.randomUUID(),
                 EventTypes.NOTIFICATION_CREATED,
                 1,
                 AggregateTypes.NOTIFICATION,
-                saved.getNotificationId().toString(),
-                saved.getAggregateVersion(),
+                notificationId.toString(),
+                aggregateVersion,
                 Instant.now(),
                 PRODUCER,
                 MODULE,
