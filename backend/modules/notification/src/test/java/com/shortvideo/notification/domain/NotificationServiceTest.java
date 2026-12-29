@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 /**
  * Existence non-disclosure: a caller marking someone else's notification as
@@ -106,6 +109,9 @@ class NotificationServiceTest {
                 new CommentReference(replyId.toString(), parentId.toString()));
 
         assertThat(created).isFalse();
+        InOrder order = inOrder(repository);
+        order.verify(repository).setLockTimeout();
+        order.verify(repository, times(2)).lockComment(any());
         verify(repository).lockComment(replyId);
         verify(repository).lockComment(parentId);
         verify(repository, never()).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
@@ -121,8 +127,10 @@ class NotificationServiceTest {
 
         service.retractForComment(removed.toString());
 
-        verify(repository).lockComment(removed);
-        verify(repository).recordRemovedComment(removed);
+        InOrder order = inOrder(repository);
+        order.verify(repository).setLockTimeout();
+        order.verify(repository).lockComment(removed);
+        order.verify(repository).recordRemovedComment(removed);
         verify(repository, never()).removeComment(any());
         verify(repository, never()).repointOrRetract(any(), any());
     }

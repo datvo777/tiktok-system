@@ -86,6 +86,15 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
             @Param("now") Instant now);
 
     /**
+     * Bounds lock waits inside the current transaction so a stuck session holding the same advisory
+     * lock fails fast instead of pinning a HikariCP connection indefinitely (matching UploadService).
+     * {@code LOCAL} keeps the setting scoped to this transaction so it does not leak across the pool.
+     */
+    @Modifying
+    @Query(value = "SET LOCAL lock_timeout = '5s'", nativeQuery = true)
+    void setLockTimeout();
+
+    /**
      * Serialises comment creation and removal for the same comment id (across concurrent retries or
      * DLT replays). Namespaced so it cannot collide with advisory locks in other modules.
      */

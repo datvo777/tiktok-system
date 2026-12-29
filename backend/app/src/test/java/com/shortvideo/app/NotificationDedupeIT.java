@@ -1,9 +1,15 @@
 package com.shortvideo.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.shortvideo.notification.domain.CommentReference;
 import com.shortvideo.notification.domain.NotificationService;
+import com.zaxxer.hikari.HikariDataSource;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -11,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,6 +29,7 @@ class NotificationDedupeIT extends AbstractDatabaseIT {
 
     @Autowired NotificationService notifications;
     @Autowired JdbcTemplate jdbc;
+    @Autowired DataSource dataSource;
 
     @Test
     void theSameKeyForTheSameRecipientCreatesOneRowAndOtherKeysAndRecipientsAreUnaffected() {
@@ -198,6 +206,61 @@ class NotificationDedupeIT extends AbstractDatabaseIT {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void createAndRetractFailFastWhenAnotherSessionHoldsTheCommentLock() throws Exception {
+        String creator = UUID.randomUUID().toString();
+        String video = UUID.randomUUID().toString();
+        String commentId = UUID.randomUUID().toString();
+        HikariDataSource hikari = (HikariDataSource) dataSource;
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+
+        try (Connection blocker =
+                DriverManager.getConnection(hikari.getJdbcUrl(), hikari.getUsername(), hikari.getPassword())) {
+            blocker.setAutoCommit(false);
+            try (PreparedStatement ps = blocker.prepareStatement(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('notification.comment:' || ?, 0))")) {
+                ps.setString(1, commentId);
+                ps.execute();
+            }
+
+            Future<Throwable> createFailure = pool.submit(() -> catchThrowable(() -> notifications.create(
+                    creator,
+                    "NEW_COMMENT",
+                    "A commented.",
+                    video,
+                    "comment:timeout:" + video + ":1",
+                    new CommentReference(commentId, null))));
+            Future<Throwable> retractFailure =
+                    pool.submit(() -> catchThrowable(() -> notifications.retractForComment(commentId)));
+
+            assertLockTimeout(createFailure.get(15, TimeUnit.SECONDS));
+            assertLockTimeout(retractFailure.get(15, TimeUnit.SECONDS));
+            blocker.rollback();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // Setting is LOCAL to each transaction and must not leak to pooled connections.
+        assertThat(jdbc.queryForObject("SHOW lock_timeout", String.class)).isEqualTo("0");
+    }
+
+    private static void assertLockTimeout(Throwable thrown) {
+        assertThat(thrown).isNotNull();
+        SQLException sqlEx = findSqlException(thrown);
+        assertThat(sqlEx == null ? null : sqlEx.getSQLState()).isEqualTo("55P03");
+    }
+
+    private static SQLException findSqlException(Throwable thrown) {
+        Throwable current = thrown;
+        while (current != null) {
+            if (current instanceof SQLException sqlEx) {
+                return sqlEx;
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 
     private long count(String recipient) {

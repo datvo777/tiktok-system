@@ -76,7 +76,9 @@ public class NotificationService {
         if (commentId != null) {
             List<UUID> ids = distinctSortedIds(commentId, parentCommentId);
             // Serialise with retractForComment so a concurrent delete cannot slip between the
-            // tombstone check and the notification insert.
+            // tombstone check and the notification insert. Bound the wait so a stuck lock holder
+            // cannot pin a connection indefinitely.
+            repository.setLockTimeout();
             for (UUID id : ids) {
                 repository.lockComment(id);
             }
@@ -153,6 +155,7 @@ public class NotificationService {
     @Transactional
     public void retractForComment(String commentId) {
         UUID removed = UUID.fromString(commentId);
+        repository.setLockTimeout();
         repository.lockComment(removed);
         repository.recordRemovedComment(removed);
         List<UUID> affected = repository.lockAbout(removed);
