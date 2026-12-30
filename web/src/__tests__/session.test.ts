@@ -1,6 +1,7 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api';
-import { SESSION_LIFETIME_EXCEEDED, refreshSession, type RefreshDeps } from '../session';
+import { SESSION_LIFETIME_EXCEEDED, clearSessionCache, refreshSession, type RefreshDeps } from '../session';
 
 const unauthenticated = (code?: string) => new ApiError(401, 'Unauthorized', undefined, code);
 const run = <T>(fn: () => Promise<T>) => fn();
@@ -65,5 +66,32 @@ describe('refreshSession', () => {
     });
 
     expect(await refreshSession(d)).toBe('kept');
+  });
+});
+
+describe('clearSessionCache', () => {
+  it('nulls me and drops account-scoped caches while keeping public queries', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(['me'], { accountId: 'a1' });
+    qc.setQueryData(['notifications'], { pages: [{ unreadCount: 3 }] });
+    qc.setQueryData(['notificationPreferences'], [{ type: 'NEW_LIKE', enabled: true }]);
+    qc.setQueryData(['myVideos', 0], { items: [] });
+    qc.setQueryData(['collections'], []);
+    qc.setQueryData(['collection', 'c1'], {});
+    qc.setQueryData(['saved', 'v1'], true);
+    qc.setQueryData(['appealStatus', 'v1'], {});
+    qc.setQueryData(['feed', 'FOR_YOU'], { pages: [] });
+
+    clearSessionCache(qc);
+
+    expect(qc.getQueryData(['me'])).toBeNull();
+    expect(qc.getQueryData(['notifications'])).toBeUndefined();
+    expect(qc.getQueryData(['notificationPreferences'])).toBeUndefined();
+    expect(qc.getQueryData(['myVideos', 0])).toBeUndefined();
+    expect(qc.getQueryData(['collections'])).toBeUndefined();
+    expect(qc.getQueryData(['collection', 'c1'])).toBeUndefined();
+    expect(qc.getQueryData(['saved', 'v1'])).toBeUndefined();
+    expect(qc.getQueryData(['appealStatus', 'v1'])).toBeUndefined();
+    expect(qc.getQueryData(['feed', 'FOR_YOU'])).toEqual({ pages: [] });
   });
 });

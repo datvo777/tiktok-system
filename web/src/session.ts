@@ -1,7 +1,30 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { ApiError } from './api';
 
 /** The server's `code` for a 401 that means "this session has run its full length", not "bad credentials". */
 export const SESSION_LIFETIME_EXCEEDED = 'SESSION_LIFETIME_EXCEEDED';
+
+const ACCOUNT_SCOPED_KEYS = [
+  ['notifications'],
+  ['notificationPreferences'],
+  ['myVideos'],
+  ['collections'],
+  ['collection'],
+  ['saved'],
+  ['appealStatus'],
+] as const;
+
+/**
+ * Clears the active session and removes account-scoped cached queries so a subsequent login on the
+ * same tab cannot briefly show the previous user's badge or inbox. Uses `setQueryData` for `me`
+ * rather than `removeQueries` so mounted observers immediately flip to signed-out.
+ */
+export function clearSessionCache(queryClient: Pick<QueryClient, 'setQueryData' | 'removeQueries'>): void {
+  queryClient.setQueryData(['me'], null);
+  for (const queryKey of ACCOUNT_SCOPED_KEYS) {
+    queryClient.removeQueries({ queryKey });
+  }
+}
 
 export type RefreshOutcome =
   /** A new token was issued. */

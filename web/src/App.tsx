@@ -34,7 +34,12 @@ import {
 import { MyVideos } from './MyVideos';
 import { Notifications } from './Notifications';
 import { RealtimeStatusProvider, inboxPollMs, useRealtime } from './realtime';
-import { SESSION_LIFETIME_EXCEEDED, refreshSession as refreshSessionOnce, withTabLock } from './session';
+import {
+  SESSION_LIFETIME_EXCEEDED,
+  clearSessionCache,
+  refreshSession as refreshSessionOnce,
+  withTabLock,
+} from './session';
 import { SearchPanel } from './SearchPanel';
 import { dismiss, navigate, setSheet, type Sheet as SheetName } from './router';
 import { ViewerProvider } from './viewer';
@@ -69,7 +74,7 @@ export function App() {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   // The stream is a hint that something changed, never the data itself; while it is up the
   // polling below only has to be a safety net.
-  const streamConnected = useRealtime(signedIn, () => queryClient.setQueryData(['me'], null));
+  const streamConnected = useRealtime(signedIn, () => clearSessionCache(queryClient));
 
   // Just for the inbox badge; the Notifications panel itself shares this same
   // query key, so this is a second subscriber on one cache entry rather than a
@@ -97,7 +102,7 @@ export function App() {
    */
   useEffect(() => {
     if (me.error instanceof ApiError && me.error.isUnauthenticated) {
-      queryClient.setQueryData(['me'], null);
+      clearSessionCache(queryClient);
       if (me.error.code === SESSION_LIFETIME_EXCEEDED) setSessionNotice(me.error.message);
     }
   }, [me.error, queryClient]);
@@ -115,7 +120,7 @@ export function App() {
       () => {
         void refreshSessionOnce({ refresh: refreshSession, me: getMe, withLock: withTabLock }).then((outcome) => {
           if (outcome === 'ended' || outcome === 'ended-lifetime') {
-            queryClient.setQueryData(['me'], null);
+            clearSessionCache(queryClient);
             if (outcome === 'ended-lifetime') {
               setSessionNotice('Your session has reached its maximum length. Sign in again.');
             }
