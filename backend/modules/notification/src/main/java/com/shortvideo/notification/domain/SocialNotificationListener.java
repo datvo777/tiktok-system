@@ -1,7 +1,6 @@
 package com.shortvideo.notification.domain;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.shortvideo.account.api.AccountDirectory;
 import com.shortvideo.shared.events.EnvelopeCodec;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
@@ -24,14 +23,12 @@ class SocialNotificationListener {
 
     private final InboxGuard inbox;
     private final NotificationService notificationService;
-    private final AccountDirectory accountDirectory;
     private final ObjectMapper objectMapper;
 
     SocialNotificationListener(
-            InboxGuard inbox, NotificationService notificationService, AccountDirectory accountDirectory, ObjectMapper objectMapper) {
+            InboxGuard inbox, NotificationService notificationService, ObjectMapper objectMapper) {
         this.inbox = inbox;
         this.notificationService = notificationService;
-        this.accountDirectory = accountDirectory;
         this.objectMapper = objectMapper;
     }
 
@@ -61,11 +58,12 @@ class SocialNotificationListener {
                         String videoId = (String) p.get("videoId");
                         notificationService.create(
                                 videoOwnerId,
-                                "NEW_COMMENT",
-                                displayName(commenterId) + " commented on your video.",
+                                NotificationTypes.NEW_COMMENT,
+                                NotificationTypes.fallbackMessage(NotificationTypes.NEW_COMMENT),
                                 videoId,
                                 burstKey("comment", commenterId, videoId, envelope),
-                                new CommentReference((String) p.get("commentId"), null));
+                                new CommentReference((String) p.get("commentId"), null),
+                                commenterId);
                     }
                     notifyMentioned(envelope, commenterId, videoOwnerId, null);
                 }
@@ -76,12 +74,13 @@ class SocialNotificationListener {
                     if (!replierId.equals(parentAuthorId)) {
                         notificationService.create(
                                 parentAuthorId,
-                                "COMMENT_REPLY",
-                                displayName(replierId) + " replied to your comment.",
+                                NotificationTypes.COMMENT_REPLY,
+                                NotificationTypes.fallbackMessage(NotificationTypes.COMMENT_REPLY),
                                 (String) p.get("videoId"),
                                 burstKey("reply", replierId, (String) p.get("parentCommentId"), envelope),
                                 new CommentReference(
-                                        (String) p.get("commentId"), (String) p.get("parentCommentId")));
+                                        (String) p.get("commentId"), (String) p.get("parentCommentId")),
+                                replierId);
                     }
                     notifyMentioned(envelope, replierId, parentAuthorId, (String) p.get("parentCommentId"));
                 }
@@ -95,10 +94,12 @@ class SocialNotificationListener {
                     String videoId = (String) p.get("videoId");
                     notificationService.create(
                             (String) p.get("videoOwnerId"),
-                            "NEW_LIKE",
-                            displayName(likerId) + " liked your video.",
+                            NotificationTypes.NEW_LIKE,
+                            NotificationTypes.fallbackMessage(NotificationTypes.NEW_LIKE),
                             videoId,
-                            "like:" + likerId + ":" + videoId);
+                            "like:" + likerId + ":" + videoId,
+                            null,
+                            likerId);
                 }
                 case EventTypes.SOCIAL_CREATOR_FOLLOWED -> {
                     // The producer drops self-follows and repeat follows, but a follow taken back
@@ -107,10 +108,12 @@ class SocialNotificationListener {
                     String followerId = (String) p.get("followerId");
                     notificationService.create(
                             (String) p.get("followeeId"),
-                            "NEW_FOLLOWER",
-                            displayName(followerId) + " followed you.",
+                            NotificationTypes.NEW_FOLLOWER,
+                            NotificationTypes.fallbackMessage(NotificationTypes.NEW_FOLLOWER),
                             null,
-                            "follow:" + followerId);
+                            "follow:" + followerId,
+                            null,
+                            followerId);
                 }
                 default -> { /* not relevant to notifications */ }
             }
@@ -142,11 +145,12 @@ class SocialNotificationListener {
             }
             notificationService.create(
                     recipientId,
-                    "COMMENT_MENTION",
-                    displayName(authorId) + " mentioned you in a comment.",
+                    NotificationTypes.COMMENT_MENTION,
+                    NotificationTypes.fallbackMessage(NotificationTypes.COMMENT_MENTION),
                     videoId,
                     burstKey("mention", authorId, videoId, envelope),
-                    new CommentReference((String) p.get("commentId"), parentCommentId));
+                    new CommentReference((String) p.get("commentId"), parentCommentId),
+                    authorId);
         }
     }
 
@@ -160,9 +164,5 @@ class SocialNotificationListener {
     private static String burstKey(String kind, String actorId, String targetId, EventEnvelope<?> envelope) {
         long hour = envelope.occurredAt().getEpochSecond() / 3600;
         return kind + ":" + actorId + ":" + targetId + ":" + hour;
-    }
-
-    private String displayName(String accountId) {
-        return accountDirectory.find(accountId).map(a -> a.displayName()).orElse("Someone");
     }
 }

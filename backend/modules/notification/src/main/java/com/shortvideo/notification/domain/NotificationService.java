@@ -1,5 +1,7 @@
 package com.shortvideo.notification.domain;
 
+import com.shortvideo.account.api.AccountDirectory;
+import com.shortvideo.account.api.AccountView;
 import com.shortvideo.shared.events.AggregateTypes;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
@@ -7,6 +9,8 @@ import com.shortvideo.shared.outbox.OutboxWriter;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -25,10 +29,13 @@ public class NotificationService {
 
     private final NotificationJpaRepository repository;
     private final OutboxWriter outboxWriter;
+    private final AccountDirectory accountDirectory;
 
-    public NotificationService(NotificationJpaRepository repository, OutboxWriter outboxWriter) {
+    public NotificationService(
+            NotificationJpaRepository repository, OutboxWriter outboxWriter, AccountDirectory accountDirectory) {
         this.repository = repository;
         this.outboxWriter = outboxWriter;
+        this.accountDirectory = accountDirectory;
     }
 
     /**
@@ -54,7 +61,7 @@ public class NotificationService {
     @Transactional
     public boolean create(
             String recipientAccountId, String type, String message, String relatedVideoId, String dedupeKey) {
-        return create(recipientAccountId, type, message, relatedVideoId, dedupeKey, null);
+        return create(recipientAccountId, type, message, relatedVideoId, dedupeKey, null, null);
     }
 
     /**
@@ -71,6 +78,24 @@ public class NotificationService {
             String relatedVideoId,
             String dedupeKey,
             CommentReference comment) {
+        return create(recipientAccountId, type, message, relatedVideoId, dedupeKey, comment, null);
+    }
+
+    /**
+     * Full overload storing {@code actorId} so actor-backed social notifications can resolve the
+     * actor's current name at read time and support future grouping ("A and 99 others").
+     *
+     * @return false when retracted or already existed under {@code dedupeKey}.
+     */
+    @Transactional
+    public boolean create(
+            String recipientAccountId,
+            String type,
+            String message,
+            String relatedVideoId,
+            String dedupeKey,
+            CommentReference comment,
+            String actorId) {
         UUID commentId = comment == null ? null : toUuid(comment.commentId());
         UUID parentCommentId = comment == null ? null : toUuid(comment.parentCommentId());
         if (commentId != null) {
@@ -89,12 +114,13 @@ public class NotificationService {
 
         UUID recipient = UUID.fromString(recipientAccountId);
         UUID videoId = toUuid(relatedVideoId);
+        UUID actor = toUuid(actorId);
         UUID notificationId;
         long aggregateVersion;
         if (dedupeKey != null) {
             notificationId = UUID.randomUUID();
             int inserted = repository.insertIfAbsent(
-                    notificationId, recipient, type, message, videoId, dedupeKey, commentId, Instant.now());
+                    notificationId, recipient, type, message, videoId, actor, dedupeKey, commentId, Instant.now());
             if (inserted == 0) {
                 if (commentId != null) {
                     repository.lockByDedupeKey(recipient, dedupeKey).ifPresent(existing -> {
@@ -114,6 +140,7 @@ public class NotificationService {
                     videoId,
                     null);
             entity.refersTo(commentId);
+            entity.triggeredBy(actor);
             NotificationEntity saved = repository.saveAndFlush(entity);
             notificationId = saved.getNotificationId();
             aggregateVersion = saved.getAggregateVersion();
@@ -232,11 +259,8 @@ public class NotificationService {
 
     /**
      * One page of the caller's notifications, newest first, plus the unread total
-     * across all of them.
-     *
-     * <p>The unread count is computed over the whole set rather than over the
-     * page: the badge previously counted only what the client had fetched, so an
-     * account with a long history under-reported it.
+     * across all of them. Actor names are batch-resolved at read time so renames
+     * and locked/deleted accounts are reflected immediately.
      */
     @Transactional(readOnly = true)
     public NotificationPage listForRecipient(String accountId, String cursor, int limit) {
@@ -257,19 +281,44 @@ public class NotificationService {
                         page.get(page.size() - 1).getCreatedAt(), page.get(page.size() - 1).getNotificationId())
                 : null;
 
+        List<String> actorIds = page.stream()
+                .map(NotificationEntity::getActorId)
+                .filter(Objects::nonNull)
+                .map(UUID::toString)
+                .distinct()
+                .toList();
+        Map<String, AccountView> actors = actorIds.isEmpty() ? Map.of() : accountDirectory.findAll(actorIds);
+
         return new NotificationPage(
-                page.stream()
-                        .map(e -> new NotificationView(
-                                e.getNotificationId().toString(),
-                                e.getType(),
-                                e.getMessage(),
-                                e.getRelatedVideoId() == null ? null : e.getRelatedVideoId().toString(),
-                                e.isRead(),
-                                e.getCreatedAt(),
-                                e.getRelatedCommentId() == null ? null : e.getRelatedCommentId().toString()))
-                        .toList(),
+                page.stream().map(e -> toView(e, actors)).toList(),
                 next,
                 repository.countByRecipientAccountIdAndReadIsFalseAndRetractedAtIsNull(recipient));
+    }
+
+    private static NotificationView toView(NotificationEntity e, Map<String, AccountView> actors) {
+        String actorId = e.getActorId() == null ? null : e.getActorId().toString();
+        String actorDisplayName = null;
+        String message = e.getMessage();
+        if (actorId != null) {
+            AccountView actor = actors.get(actorId);
+            if (actor != null && actor.isEligible()) {
+                actorDisplayName = actor.displayName();
+            }
+            String rendered = NotificationTypes.renderActorMessage(e.getType(), actorDisplayName);
+            if (rendered != null) {
+                message = rendered;
+            }
+        }
+        return new NotificationView(
+                e.getNotificationId().toString(),
+                e.getType(),
+                message,
+                e.getRelatedVideoId() == null ? null : e.getRelatedVideoId().toString(),
+                e.isRead(),
+                e.getCreatedAt(),
+                e.getRelatedCommentId() == null ? null : e.getRelatedCommentId().toString(),
+                actorId,
+                actorDisplayName);
     }
 
     /** One page, the cursor that continues it, and the account-wide unread total. */

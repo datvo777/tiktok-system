@@ -287,6 +287,48 @@ class NotificationDedupeIT extends AbstractDatabaseIT {
                 .isFalse();
     }
 
+    @Test
+    void actorNameIsResolvedOnReadReflectingRenamesAndRestrictedAccounts() {
+        String creator = UUID.randomUUID().toString();
+        UUID actorId = UUID.randomUUID();
+        String video = UUID.randomUUID().toString();
+        String handle = "u" + actorId.toString().replace("-", "").substring(0, 10);
+
+        jdbc.update(
+                "INSERT INTO account.account (account_id, email, password_hash, password_changed_at, display_name,"
+                        + " handle, handle_lower, state, roles, aggregate_version, created_at, updated_at)"
+                        + " VALUES (?, ?, 'hash', now(), 'Old Name', ?, ?, 'ACTIVE', 'USER', 0, now(), now())",
+                actorId,
+                handle + "@example.com",
+                handle,
+                handle);
+
+        assertThat(notifications.create(
+                        creator,
+                        "NEW_LIKE",
+                        "Someone liked your video.",
+                        video,
+                        "like:actor:" + video,
+                        null,
+                        actorId.toString()))
+                .isTrue();
+
+        var firstRead = notifications.listForRecipient(creator, null, 0).items().get(0);
+        assertThat(firstRead.actorId()).isEqualTo(actorId.toString());
+        assertThat(firstRead.actorDisplayName()).isEqualTo("Old Name");
+        assertThat(firstRead.message()).isEqualTo("Old Name liked your video.");
+
+        jdbc.update("UPDATE account.account SET display_name = 'New Name' WHERE account_id = ?", actorId);
+        var afterRename = notifications.listForRecipient(creator, null, 0).items().get(0);
+        assertThat(afterRename.actorDisplayName()).isEqualTo("New Name");
+        assertThat(afterRename.message()).isEqualTo("New Name liked your video.");
+
+        jdbc.update("UPDATE account.account SET state = 'RESTRICTED' WHERE account_id = ?", actorId);
+        var afterRestrict = notifications.listForRecipient(creator, null, 0).items().get(0);
+        assertThat(afterRestrict.actorDisplayName()).isNull();
+        assertThat(afterRestrict.message()).isEqualTo("Someone liked your video.");
+    }
+
     private void insertRow(UUID id, String recipient, String type, java.time.Instant createdAt) {
         jdbc.update(
                 "INSERT INTO notification.notification ("

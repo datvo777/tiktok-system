@@ -103,11 +103,11 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
     @Modifying(flushAutomatically = true)
     @Query(value = """
             INSERT INTO notification.notification (
-                notification_id, recipient_account_id, type, message, related_video_id,
+                notification_id, recipient_account_id, type, message, related_video_id, actor_id,
                 dedupe_key, related_comment_id, read, aggregate_version, created_at, updated_at
             ) VALUES (
                 :notificationId, :recipientId, :type, :message, CAST(:relatedVideoId AS uuid),
-                :dedupeKey, CAST(:relatedCommentId AS uuid), false, 0,
+                CAST(:actorId AS uuid), :dedupeKey, CAST(:relatedCommentId AS uuid), false, 0,
                 CAST(:now AS timestamptz), CAST(:now AS timestamptz)
             )
             ON CONFLICT (recipient_account_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
@@ -118,6 +118,7 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
             @Param("type") String type,
             @Param("message") String message,
             @Param("relatedVideoId") UUID relatedVideoId,
+            @Param("actorId") UUID actorId,
             @Param("dedupeKey") String dedupeKey,
             @Param("relatedCommentId") UUID relatedCommentId,
             @Param("now") Instant now);

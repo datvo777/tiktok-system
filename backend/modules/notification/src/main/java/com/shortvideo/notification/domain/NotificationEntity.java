@@ -35,6 +35,10 @@ public class NotificationEntity {
     @Column(name = "related_video_id", updatable = false)
     private UUID relatedVideoId;
 
+    /** Who triggered this notification when it is a social event; null for legacy/system rows. */
+    @Column(name = "actor_id", updatable = false)
+    private UUID actorId;
+
     /** What this notification is about, when the same cause must notify only once; else null. */
     @Column(name = "dedupe_key", updatable = false, length = 120)
     private String dedupeKey;
@@ -92,6 +96,10 @@ public class NotificationEntity {
         this.relatedCommentId = commentId;
     }
 
+    void triggeredBy(UUID actorId) {
+        this.actorId = actorId;
+    }
+
     public void markRead() {
         this.read = true;
         this.updatedAt = Instant.now();
@@ -102,6 +110,7 @@ public class NotificationEntity {
     public String getType() { return type; }
     public String getMessage() { return message; }
     public UUID getRelatedVideoId() { return relatedVideoId; }
+    public UUID getActorId() { return actorId; }
     public String getDedupeKey() { return dedupeKey; }
     public UUID getRelatedCommentId() { return relatedCommentId; }
     public boolean isRead() { return read; }
