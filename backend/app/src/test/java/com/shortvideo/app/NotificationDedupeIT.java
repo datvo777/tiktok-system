@@ -288,6 +288,28 @@ class NotificationDedupeIT extends AbstractDatabaseIT {
     }
 
     @Test
+    void mutedTypeSuppressesCreateUntilReEnabledWhileSystemNotificationsStillDeliver() {
+        String creator = UUID.randomUUID().toString();
+        String actor = UUID.randomUUID().toString();
+        String video = UUID.randomUUID().toString();
+
+        notifications.setPreference(creator, "NEW_LIKE", false);
+        assertThat(notifications.create(
+                        creator, "NEW_LIKE", "Someone liked your video.", video, "like:m1:" + video, null, actor))
+                .isFalse();
+        assertThat(count(creator)).isZero();
+
+        notifications.create(creator, "MODERATION_REJECTED", "Your video was rejected.", video);
+        assertThat(count(creator)).isEqualTo(1);
+
+        notifications.setPreference(creator, "NEW_LIKE", true);
+        assertThat(notifications.create(
+                        creator, "NEW_LIKE", "Someone liked your video.", video, "like:m2:" + video, null, actor))
+                .isTrue();
+        assertThat(count(creator)).isEqualTo(2);
+    }
+
+    @Test
     void actorNameIsResolvedOnReadReflectingRenamesAndRestrictedAccounts() {
         String creator = UUID.randomUUID().toString();
         UUID actorId = UUID.randomUUID();

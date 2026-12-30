@@ -3,6 +3,7 @@ package com.shortvideo.notification.web;
 import com.shortvideo.notification.domain.NotificationExceptions;
 import com.shortvideo.notification.domain.NotificationService;
 import com.shortvideo.notification.domain.NotificationView;
+import java.util.List;
 
 public final class NotificationDtos {
 
@@ -11,7 +12,7 @@ public final class NotificationDtos {
      *     badge previously counted only what the client had fetched.
      */
     public record NotificationListResponse(
-            java.util.List<NotificationResponse> items, String nextCursor, long unreadCount) {
+            List<NotificationResponse> items, String nextCursor, long unreadCount) {
         public static NotificationListResponse from(NotificationService.NotificationPage page) {
             return new NotificationListResponse(
                     page.items().stream().map(NotificationResponse::from).toList(),
@@ -49,6 +50,21 @@ public final class NotificationDtos {
     }
 
     public record MarkAllReadResponse(int markedRead) {}
+
+    public record NotificationPreferenceItem(String type, boolean enabled) {
+        public static NotificationPreferenceItem from(NotificationService.PreferenceView view) {
+            return new NotificationPreferenceItem(view.type(), view.enabled());
+        }
+    }
+
+    public record NotificationPreferencesResponse(List<NotificationPreferenceItem> items) {
+        public static NotificationPreferencesResponse from(List<NotificationService.PreferenceView> views) {
+            return new NotificationPreferencesResponse(
+                    views.stream().map(NotificationPreferenceItem::from).toList());
+        }
+    }
+
+    public record UpdatePreferenceRequest(Boolean enabled) {}
 
     public record NotificationResponse(
             String notificationId,

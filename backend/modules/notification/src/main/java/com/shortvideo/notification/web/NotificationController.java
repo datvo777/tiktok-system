@@ -1,5 +1,6 @@
 package com.shortvideo.notification.web;
 
+import com.shortvideo.notification.domain.NotificationExceptions;
 import com.shortvideo.notification.domain.NotificationService;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import io.swagger.v3.oas.annotations.Operation;
@@ -10,10 +11,11 @@ import java.time.Instant;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -63,5 +65,26 @@ public class NotificationController {
             @PathVariable UUID notificationId, @AuthenticationPrincipal AuthenticatedAccount caller) {
         notificationService.markRead(notificationId.toString(), caller.accountId());
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/preferences")
+    @Operation(summary = "Get the caller's notification type preferences")
+    public NotificationDtos.NotificationPreferencesResponse preferences(
+            @AuthenticationPrincipal AuthenticatedAccount caller) {
+        return NotificationDtos.NotificationPreferencesResponse.from(
+                notificationService.listPreferences(caller.accountId()));
+    }
+
+    @PutMapping("/preferences/{type}")
+    @Operation(summary = "Enable or mute a social notification type for the caller")
+    public NotificationDtos.NotificationPreferencesResponse updatePreference(
+            @PathVariable String type,
+            @RequestBody NotificationDtos.UpdatePreferenceRequest request,
+            @AuthenticationPrincipal AuthenticatedAccount caller) {
+        if (request == null || request.enabled() == null) {
+            throw new NotificationExceptions.InvalidRequest("enabled is required");
+        }
+        return NotificationDtos.NotificationPreferencesResponse.from(
+                notificationService.setPreference(caller.accountId(), type, request.enabled()));
     }
 }

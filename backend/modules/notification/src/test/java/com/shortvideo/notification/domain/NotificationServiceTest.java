@@ -26,9 +26,8 @@ import org.mockito.InOrder;
 import org.springframework.data.domain.Pageable;
 
 /**
- * Existence non-disclosure: a caller marking someone else's notification as
- * read must see exactly what they would see for a notification id that does
- * not exist at all.
+ * Unit tests for {@link NotificationService}: non-disclosure, deduplication, comment retraction,
+ * bounded mark-all-read, read-time actor resolution, and notification preferences.
  */
 class NotificationServiceTest {
 
@@ -65,7 +64,8 @@ class NotificationServiceTest {
         AccountDirectory accounts = mock(AccountDirectory.class);
         NotificationService service = new NotificationService(repository, outbox, accounts);
         UUID recipient = UUID.randomUUID();
-        when(repository.insertIfAbsent(any(), eq(recipient), eq("NEW_LIKE"), eq("msg"), eq(null), eq(null), eq("like:a:b"), eq(null), any()))
+        when(repository.insertIfAbsent(
+                        any(), eq(recipient), eq("NEW_LIKE"), eq("msg"), eq(null), eq(null), eq("like:a:b"), eq(null), any()))
                 .thenReturn(0);
 
         boolean created = service.create(recipient.toString(), "NEW_LIKE", "msg", null, "like:a:b");
@@ -222,5 +222,42 @@ class NotificationServiceTest {
         assertThat(page.items().get(1).message()).isEqualTo("Someone followed you.");
         assertThat(page.items().get(2).actorId()).isNull();
         assertThat(page.items().get(2).message()).isEqualTo("Your video was rejected: spam");
+    }
+
+    @Test
+    void mutedSocialTypeIsSkippedWithoutInsertingOrEmittingOutbox() {
+        NotificationJpaRepository repository = mock(NotificationJpaRepository.class);
+        OutboxWriter outbox = mock(OutboxWriter.class);
+        AccountDirectory accounts = mock(AccountDirectory.class);
+        NotificationService service = new NotificationService(repository, outbox, accounts);
+
+        UUID recipient = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        when(repository.isTypeMuted(recipient, NotificationTypes.NEW_LIKE)).thenReturn(true);
+
+        boolean created = service.create(
+                recipient.toString(),
+                NotificationTypes.NEW_LIKE,
+                "Someone liked your video.",
+                UUID.randomUUID().toString(),
+                "like:a:b",
+                null,
+                actor.toString());
+
+        assertThat(created).isFalse();
+        verify(repository, never()).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(repository, never()).saveAndFlush(any());
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void setPreferenceRejectsNonMutableSystemTypes() {
+        NotificationJpaRepository repository = mock(NotificationJpaRepository.class);
+        AccountDirectory accounts = mock(AccountDirectory.class);
+        NotificationService service = new NotificationService(repository, null, accounts);
+
+        assertThatThrownBy(() -> service.setPreference(UUID.randomUUID().toString(), "MODERATION_REJECTED", false))
+                .isInstanceOf(NotificationExceptions.InvalidRequest.class);
+        verify(repository, never()).setTypeMuted(any(), any(), any(Boolean.class), any());
     }
 }

@@ -1,7 +1,11 @@
 package com.shortvideo.notification.domain;
 
+import java.util.List;
+import java.util.Set;
+
 /**
- * Shared notification type constants and read-time rendering for actor-backed social notifications.
+ * Shared notification type constants, user-configurable mute allowlist, and read-time rendering for
+ * actor-backed social notifications.
  */
 public final class NotificationTypes {
 
@@ -10,6 +14,19 @@ public final class NotificationTypes {
     public static final String COMMENT_REPLY = "COMMENT_REPLY";
     public static final String COMMENT_MENTION = "COMMENT_MENTION";
     public static final String NEW_FOLLOWER = "NEW_FOLLOWER";
+
+    /**
+     * Social notification types a recipient may mute. Moderation, appeal, publication, and
+     * processing outcomes are intentionally excluded so critical account/video decisions stay on.
+     */
+    public static final List<String> MUTABLE_TYPES =
+            List.of(NEW_LIKE, NEW_COMMENT, COMMENT_REPLY, COMMENT_MENTION, NEW_FOLLOWER);
+
+    private static final Set<String> MUTABLE_TYPE_SET = Set.copyOf(MUTABLE_TYPES);
+
+    public static boolean isMutable(String type) {
+        return type != null && MUTABLE_TYPE_SET.contains(type);
+    }
 
     /**
      * Renders an English fallback sentence for an actor-backed notification using the actor's

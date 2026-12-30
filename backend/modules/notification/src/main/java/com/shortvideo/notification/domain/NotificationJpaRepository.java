@@ -123,6 +123,33 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
             @Param("relatedCommentId") UUID relatedCommentId,
             @Param("now") Instant now);
 
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1 FROM notification.notification_preference
+                WHERE account_id = :accountId AND notification_type = :type AND muted = true
+            )
+            """, nativeQuery = true)
+    boolean isTypeMuted(@Param("accountId") UUID accountId, @Param("type") String type);
+
+    @Query(value = """
+            SELECT notification_type FROM notification.notification_preference
+            WHERE account_id = :accountId AND muted = true
+            """, nativeQuery = true)
+    List<String> findMutedTypes(@Param("accountId") UUID accountId);
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            INSERT INTO notification.notification_preference (account_id, notification_type, muted, updated_at)
+            VALUES (:accountId, :type, :muted, CAST(:now AS timestamptz))
+            ON CONFLICT (account_id, notification_type)
+            DO UPDATE SET muted = EXCLUDED.muted, updated_at = EXCLUDED.updated_at
+            """, nativeQuery = true)
+    void setTypeMuted(
+            @Param("accountId") UUID accountId,
+            @Param("type") String type,
+            @Param("muted") boolean muted,
+            @Param("now") Instant now);
+
     /**
      * Bounds lock waits inside the current transaction so a stuck session holding the same advisory
      * lock fails fast instead of pinning a HikariCP connection indefinitely (matching UploadService).

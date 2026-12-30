@@ -8,15 +8,17 @@ import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.outbox.OutboxWriter;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,7 +58,7 @@ public class NotificationService {
      * like given, taken back and given again. The unique index behind it is the backstop for two
      * consumer threads racing on the same key: the loser fails and, on redelivery, finds the row.
      *
-     * @return false when it already existed and nothing was created.
+     * @return false when it already existed (or is muted) and nothing was created.
      */
     @Transactional
     public boolean create(
@@ -85,7 +87,7 @@ public class NotificationService {
      * Full overload storing {@code actorId} so actor-backed social notifications can resolve the
      * actor's current name at read time and support future grouping ("A and 99 others").
      *
-     * @return false when retracted or already existed under {@code dedupeKey}.
+     * @return false when muted, retracted, or already existed under {@code dedupeKey}.
      */
     @Transactional
     public boolean create(
@@ -96,6 +98,11 @@ public class NotificationService {
             String dedupeKey,
             CommentReference comment,
             String actorId) {
+        UUID recipient = UUID.fromString(recipientAccountId);
+        if (NotificationTypes.isMutable(type) && repository.isTypeMuted(recipient, type)) {
+            return false;
+        }
+
         UUID commentId = comment == null ? null : toUuid(comment.commentId());
         UUID parentCommentId = comment == null ? null : toUuid(comment.parentCommentId());
         if (commentId != null) {
@@ -112,7 +119,6 @@ public class NotificationService {
             }
         }
 
-        UUID recipient = UUID.fromString(recipientAccountId);
         UUID videoId = toUuid(relatedVideoId);
         UUID actor = toUuid(actorId);
         UUID notificationId;
@@ -253,6 +259,25 @@ public class NotificationService {
         return repository.markAllReadUpToPosition(recipient, upToCreatedAt, upToNotificationId, now);
     }
 
+    /** Returns the caller's preference for every user-mutable notification type. */
+    @Transactional(readOnly = true)
+    public List<PreferenceView> listPreferences(String accountId) {
+        Set<String> muted = new HashSet<>(repository.findMutedTypes(UUID.fromString(accountId)));
+        return NotificationTypes.MUTABLE_TYPES.stream()
+                .map(type -> new PreferenceView(type, !muted.contains(type)))
+                .toList();
+    }
+
+    /** Enables or mutes one user-mutable social notification type for the caller. */
+    @Transactional
+    public List<PreferenceView> setPreference(String accountId, String type, boolean enabled) {
+        if (!NotificationTypes.isMutable(type)) {
+            throw new NotificationExceptions.InvalidRequest("Unsupported notification preference type: " + type);
+        }
+        repository.setTypeMuted(UUID.fromString(accountId), type, !enabled, Instant.now());
+        return listPreferences(accountId);
+    }
+
     /** Default page size; the client may ask for less, never for more. */
     public static final int PAGE_SIZE = 30;
     public static final int MAX_PAGE_SIZE = 100;
@@ -323,4 +348,7 @@ public class NotificationService {
 
     /** One page, the cursor that continues it, and the account-wide unread total. */
     public record NotificationPage(List<NotificationView> items, String nextCursor, long unreadCount) {}
+
+    /** Whether a user-mutable notification type is currently enabled for the recipient. */
+    public record PreferenceView(String type, boolean enabled) {}
 }
