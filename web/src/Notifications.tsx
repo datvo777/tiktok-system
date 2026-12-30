@@ -10,7 +10,7 @@ import {
   type NotificationPreference,
 } from './api';
 import { CheckIcon, CommentIcon, FlagIcon, HeartIcon, InboxIcon, UsersIcon } from './icons';
-import { navigate, videoPath } from './router';
+import { creatorPath, navigate, toPath, videoPath } from './router';
 import { inboxPollMs, useRealtimeConnected } from './realtime';
 import { relativeTime } from './ui';
 
@@ -18,6 +18,7 @@ import { relativeTime } from './ui';
 const TYPE_STYLE: Record<string, { tone: string; icon: React.ReactNode }> = {
   MODERATION_REJECTED: { tone: 'tone-danger', icon: <FlagIcon size={18} /> },
   MODERATION_REINSTATED: { tone: 'tone-success', icon: <CheckIcon size={18} /> },
+  APPEAL_APPROVED: { tone: 'tone-success', icon: <CheckIcon size={18} /> },
   APPEAL_DENIED: { tone: 'tone-danger', icon: <FlagIcon size={18} /> },
   PROCESSING_READY: { tone: 'tone-success', icon: <CheckIcon size={18} /> },
   PROCESSING_FAILED: { tone: 'tone-danger', icon: <FlagIcon size={18} /> },
@@ -29,6 +30,38 @@ const TYPE_STYLE: Record<string, { tone: string; icon: React.ReactNode }> = {
   NEW_FOLLOWER: { tone: 'tone-brand', icon: <UsersIcon size={18} /> },
   NEW_LIKE: { tone: 'tone-brand', icon: <HeartIcon size={18} filled /> },
 };
+
+/**
+ * Video notifications whose target is not guaranteed to be publicly viewable via `/video/{id}`:
+ * unpublished drafts, failed uploads, rejected/denied/suspended videos, and just-approved appeals
+ * whose reinstatement runs asynchronously.
+ */
+const OWNER_VIDEO_TYPES = new Set([
+  'PROCESSING_READY',
+  'PROCESSING_FAILED',
+  'MODERATION_REJECTED',
+  'APPEAL_APPROVED',
+  'APPEAL_DENIED',
+  'VIDEO_SUSPENDED',
+]);
+
+const MY_VIDEOS_PATH = toPath({ view: { kind: 'feed' }, sheet: 'myVideos' });
+
+/** Resolves the route to open when clicking a notification, or null when no safe target exists. */
+export function notificationTarget(
+  n: Pick<NotificationItem, 'type' | 'relatedVideoId' | 'relatedCommentId' | 'actorId' | 'actorDisplayName'>,
+): string | null {
+  if (OWNER_VIDEO_TYPES.has(n.type)) {
+    return MY_VIDEOS_PATH;
+  }
+  if (n.relatedVideoId) {
+    return videoPath(n.relatedVideoId, n.relatedCommentId);
+  }
+  if (n.type === 'NEW_FOLLOWER' && n.actorId && n.actorDisplayName) {
+    return creatorPath(n.actorId);
+  }
+  return null;
+}
 
 const PREFERENCE_LABELS: Record<string, string> = {
   NEW_LIKE: 'Likes',
@@ -205,6 +238,7 @@ export function Notifications() {
         <ul className="notif-list">
           {items.map((n) => {
             const style = TYPE_STYLE[n.type];
+            const target = notificationTarget(n);
             return (
               <li
                 key={n.notificationId}
@@ -215,18 +249,15 @@ export function Notifications() {
                   {style?.icon ?? <InboxIcon size={18} />}
                 </span>
                 <div className="notif-body">
-                  {/* `relatedVideoId` was fetched, validated and typed all along,
-                      but never rendered -- so "someone commented on your video"
-                      was a dead end with no way to reach the video it named.
-                      Opening it also marks the notification read, since having
-                      looked at the thing is what "read" means. */}
-                  {n.relatedVideoId ? (
+                  {/* Opening a linked notification also marks it read, since
+                      having looked at the thing is what "read" means. */}
+                  {target ? (
                     <button
                       type="button"
                       className="notif-message notif-message-link"
                       onClick={() => {
                         if (!n.read) markRead.mutate(n.notificationId);
-                        navigate(videoPath(n.relatedVideoId as string, n.relatedCommentId));
+                        navigate(target);
                       }}
                     >
                       {n.message}
