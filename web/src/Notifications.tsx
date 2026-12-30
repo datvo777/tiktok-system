@@ -68,12 +68,18 @@ export function Notifications() {
 
   const markRead = useMutation({
     mutationFn: markNotificationRead,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    onSuccess: () => {
+      markAll.reset();
+      return queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
   });
 
   const markAll = useMutation({
     mutationFn: markAllNotificationsRead,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    onSuccess: () => {
+      markRead.reset();
+      return queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
   });
 
   const items: NotificationItem[] = list.data?.pages.flatMap((p) => p.items) ?? [];
@@ -81,11 +87,27 @@ export function Notifications() {
   // the badge when it counted only the rows on screen.
   const unreadCount = list.data?.pages[0]?.unreadCount ?? 0;
   const newestItem = items[0];
+  const actionError =
+    (markAll.isError && ((markAll.error as Error)?.message || "Couldn't mark notifications as read.")) ||
+    (markRead.isError && ((markRead.error as Error)?.message || "Couldn't mark notification as read.")) ||
+    null;
 
   if (list.isPending) {
     return (
       <div className="empty">
         <div className="spinner" />
+      </div>
+    );
+  }
+
+  if (list.isError && items.length === 0) {
+    return (
+      <div className="empty">
+        <InboxIcon />
+        <span className="empty-text">Couldn't load notifications.</span>
+        <button className="btn-ghost btn-sm" onClick={() => void list.refetch()}>
+          Retry
+        </button>
       </div>
     );
   }
@@ -145,11 +167,34 @@ export function Notifications() {
               </label>
             ))
           )}
+          {togglePreference.isError && (
+            <span className="status-line is-error">
+              {(togglePreference.error as Error)?.message || 'Could not update preference.'}
+            </span>
+          )}
           <span className="notif-pref-hint">
             Moderation, appeal, and processing updates stay enabled.
           </span>
         </div>
       )}
+
+      {list.isError && items.length > 0 && (
+        <div className="status-line is-error">
+          <span>
+            {list.isFetchNextPageError
+              ? "Couldn't load older notifications."
+              : "Couldn't refresh notifications."}
+          </span>
+          <button
+            className="btn-ghost btn-sm"
+            onClick={() => void (list.isFetchNextPageError ? list.fetchNextPage() : list.refetch())}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {actionError && <div className="status-line is-error">{actionError}</div>}
 
       {items.length === 0 ? (
         <div className="empty">
