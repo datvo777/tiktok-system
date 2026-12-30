@@ -351,6 +351,20 @@ class NotificationDedupeIT extends AbstractDatabaseIT {
         assertThat(afterRestrict.message()).isEqualTo("Someone liked your video.");
     }
 
+    @Test
+    void anAppealDenialWithA500CharacterReasonPersistsWithoutOverflowingMessage() {
+        String creator = UUID.randomUUID().toString();
+        String video = UUID.randomUUID().toString();
+        String fullMessage = "Your appeal was denied: " + "r".repeat(500);
+
+        assertThat(fullMessage).hasSize(524);
+        notifications.create(creator, "APPEAL_DENIED", fullMessage, video);
+
+        var items = notifications.listForRecipient(creator, null, 0).items();
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0).message()).isEqualTo(fullMessage);
+    }
+
     private void insertRow(UUID id, String recipient, String type, java.time.Instant createdAt) {
         jdbc.update(
                 "INSERT INTO notification.notification ("

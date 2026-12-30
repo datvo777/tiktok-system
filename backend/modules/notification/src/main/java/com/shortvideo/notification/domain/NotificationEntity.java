@@ -29,7 +29,7 @@ public class NotificationEntity {
     @Column(name = "type", nullable = false, length = 50, updatable = false)
     private String type;
 
-    @Column(name = "message", nullable = false, length = 500, updatable = false)
+    @Column(name = "message", nullable = false, length = 600, updatable = false)
     private String message;
 
     @Column(name = "related_video_id", updatable = false)

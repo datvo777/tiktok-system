@@ -57,6 +57,18 @@ class ModerationNotificationListenerTest {
     }
 
     @Test
+    void anAppealDenialCarriesAMaxLength500CharReasonIntact() throws Exception {
+        when(inbox.claim(anyString(), any())).thenReturn(true);
+        String reason = "r".repeat(500);
+
+        listener.onVideoEvent(event(
+                EventTypes.VIDEO_APPEAL_DENIED, Map.of("videoId", "v1", "creatorId", "c1", "reason", reason)));
+
+        verify(notifications)
+                .create(eq("c1"), eq("APPEAL_DENIED"), eq("Your appeal was denied: " + reason), eq("v1"));
+    }
+
+    @Test
     void anEventItDoesNotNotifyAboutOpensNoTransactionAndTakesNoInboxRow() throws Exception {
         listener.onVideoEvent(event(EventTypes.VIDEO_UPLOAD_COMPLETED, Map.of("videoId", "v1")));
 
