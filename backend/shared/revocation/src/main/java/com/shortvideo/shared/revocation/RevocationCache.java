@@ -1,5 +1,7 @@
 package com.shortvideo.shared.revocation;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,9 +32,24 @@ public class RevocationCache {
     private static final Logger log = LoggerFactory.getLogger(RevocationCache.class);
 
     private final StringRedisTemplate redis;
+    private final Counter putErrors;
+    private final Counter clearErrors;
+    private final Counter reconcileErrors;
+    private final Counter deleteErrors;
 
-    public RevocationCache(StringRedisTemplate redis) {
+    public RevocationCache(StringRedisTemplate redis, MeterRegistry meters) {
         this.redis = redis;
+        this.putErrors = writeErrors(meters, "put");
+        this.clearErrors = writeErrors(meters, "clear");
+        this.reconcileErrors = writeErrors(meters, "reconcile");
+        this.deleteErrors = writeErrors(meters, "delete");
+    }
+
+    private static Counter writeErrors(MeterRegistry meters, String operation) {
+        return Counter.builder("revocation.cache.write.errors")
+                .description("Failed Redis writes to the revocation acceleration cache")
+                .tag("operation", operation)
+                .register(meters);
     }
 
     /** @return true only when Redis is reachable and reports an active restriction. */
@@ -62,6 +79,7 @@ public class RevocationCache {
         try {
             redis.opsForHash().put(key(subjectType, subjectId), sourceType, reason == null ? "revoked" : reason);
         } catch (RuntimeException e) {
+            putErrors.increment();
             // Best-effort: the durable record is authoritative and will be found
             // on the next read even if this cache write failed.
             log.warn("Could not cache the {} revocation of {} {}; the rebuild will repair it: {}",
@@ -73,6 +91,7 @@ public class RevocationCache {
         try {
             redis.opsForHash().delete(key(subjectType, subjectId), sourceType);
         } catch (RuntimeException e) {
+            clearErrors.increment();
             // Same reasoning as putActive: durable state is authoritative. Until the reconcile pass
             // removes the stale field, the subject stays denied by the cache, so say so.
             log.warn("Could not clear the {} revocation of {} {} from the cache; the reconcile pass will remove it: {}",
@@ -101,6 +120,9 @@ public class RevocationCache {
             }
             return removed;
         } catch (RuntimeException e) {
+            reconcileErrors.increment();
+            log.warn("Could not reconcile cached revocations for {} {}: {}",
+                    subjectType, subjectId, e.toString());
             return 0; // best-effort; the next rebuild pass tries again
         }
     }
@@ -134,8 +156,9 @@ public class RevocationCache {
     void deleteWholeKey(String cacheKey) {
         try {
             redis.delete(cacheKey);
-        } catch (RuntimeException ignored) {
-            // Best-effort; a future rebuild pass retries.
+        } catch (RuntimeException e) {
+            deleteErrors.increment();
+            log.warn("Could not delete stray revocation cache key {}: {}", cacheKey, e.toString());
         }
     }
 

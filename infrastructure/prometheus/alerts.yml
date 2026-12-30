@@ -58,6 +58,21 @@ groups:
             or the application's Redis when unset) and the "Feed cache" warnings in the backend log.
             Watch feed_ranking_build_seconds_count and the Hikari pool.
 
+      - alert: RevocationCacheWriteFailing
+        # Best-effort Redis writes are swallowed because PostgreSQL is authoritative; failures mean
+        # new suspensions miss the fast deny path, active SSE streams live longer, and reinstates stay
+        # blocked by stale cache entries until the periodic rebuild repairs them.
+        expr: sum(increase(revocation_cache_write_errors_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Revocation cache writes to Redis are failing
+          description: >-
+            Updates to the Redis revocation hash failed (put, clear, reconcile, or delete). Durable
+            PostgreSQL revocation records remain authoritative, but fast deny, SSE teardown, and
+            reinstate propagation are degraded until Redis recovers and RevocationCacheRebuilder runs.
+
       - alert: RateLimiterFailingOpen
         # The limiters allow every attempt while their Redis is unreachable, so no request fails.
         expr: increase(ratelimit_unavailable_total[5m]) > 0
