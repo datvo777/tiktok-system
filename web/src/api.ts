@@ -674,6 +674,8 @@ const notificationSchema = s.object({
   message: s.string,
   relatedVideoId: s.nullable(s.string),
   relatedCommentId: s.nullable(s.string),
+  actorId: s.nullable(s.string),
+  actorDisplayName: s.nullable(s.string),
   read: s.boolean,
   createdAt: s.string,
 });
@@ -698,19 +700,51 @@ export async function getNotifications(cursor?: string | null): Promise<Notifica
 }
 
 /**
- * One request instead of one per notification, and it clears the whole account
- * rather than only what is on screen.
+ * One request instead of one per notification. Passes the newest notification
+ * the caller actually saw so anything that arrived afterward stays unread.
  */
-export async function markAllNotificationsRead(): Promise<number> {
+export async function markAllNotificationsRead(
+  upTo?: { createdAt: string; notificationId: string } | undefined,
+): Promise<number> {
+  const init = upTo
+    ? jsonBody({ upToCreatedAt: upTo.createdAt, upToNotificationId: upTo.notificationId })
+    : { method: 'POST' };
   return request(
     '/api/v1/notifications/read-all',
     (payload) => s.object({ markedRead: s.number }).parse('markAllRead', payload).markedRead,
-    { method: 'POST' },
+    init,
   );
 }
 
 export async function markNotificationRead(notificationId: string): Promise<void> {
   await requestNoContent(`/api/v1/notifications/${notificationId}/read`, { method: 'POST' });
+}
+
+const notificationPreferenceSchema = s.object({
+  type: s.string,
+  enabled: s.boolean,
+});
+export type NotificationPreference = Infer<typeof notificationPreferenceSchema>;
+
+const notificationPreferencesSchema = s.object({
+  items: s.array(notificationPreferenceSchema),
+});
+
+export async function getNotificationPreferences(): Promise<NotificationPreference[]> {
+  return request('/api/v1/notifications/preferences', (payload) =>
+    notificationPreferencesSchema.parse('notificationPreferences', payload).items,
+  );
+}
+
+export async function updateNotificationPreference(
+  type: string,
+  enabled: boolean,
+): Promise<NotificationPreference[]> {
+  return request(
+    `/api/v1/notifications/preferences/${encodeURIComponent(type)}`,
+    (payload) => notificationPreferencesSchema.parse('notificationPreferences', payload).items,
+    { ...jsonBody({ enabled }), method: 'PUT' },
+  );
 }
 
 const searchHitSchema = s.object({

@@ -1,5 +1,14 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getNotifications, markAllNotificationsRead, markNotificationRead, type NotificationItem } from './api';
+import { useState } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  getNotificationPreferences,
+  getNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  updateNotificationPreference,
+  type NotificationItem,
+  type NotificationPreference,
+} from './api';
 import { CheckIcon, CommentIcon, FlagIcon, HeartIcon, InboxIcon, UsersIcon } from './icons';
 import { navigate, videoPath } from './router';
 import { inboxPollMs, useRealtimeConnected } from './realtime';
@@ -21,10 +30,19 @@ const TYPE_STYLE: Record<string, { tone: string; icon: React.ReactNode }> = {
   NEW_LIKE: { tone: 'tone-brand', icon: <HeartIcon size={18} filled /> },
 };
 
+const PREFERENCE_LABELS: Record<string, string> = {
+  NEW_LIKE: 'Likes',
+  NEW_COMMENT: 'Comments',
+  COMMENT_REPLY: 'Replies',
+  COMMENT_MENTION: 'Mentions',
+  NEW_FOLLOWER: 'New followers',
+};
+
 /** Basic in-app notifications (brief section 20, Milestone 7). */
 export function Notifications() {
   const queryClient = useQueryClient();
   const streamConnected = useRealtimeConnected();
+  const [prefsOpen, setPrefsOpen] = useState(false);
 
   const list = useInfiniteQuery({
     queryKey: ['notifications'],
@@ -32,6 +50,20 @@ export function Notifications() {
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     refetchInterval: inboxPollMs(streamConnected),
+  });
+
+  const preferences = useQuery({
+    queryKey: ['notificationPreferences'],
+    queryFn: getNotificationPreferences,
+    enabled: prefsOpen,
+  });
+
+  const togglePreference = useMutation({
+    mutationFn: ({ type, enabled }: { type: string; enabled: boolean }) =>
+      updateNotificationPreference(type, enabled),
+    onSuccess: (updated: NotificationPreference[]) => {
+      queryClient.setQueryData(['notificationPreferences'], updated);
+    },
   });
 
   const markRead = useMutation({
@@ -48,6 +80,7 @@ export function Notifications() {
   // Account-wide, not just this page: an inbox with a long history under-reported
   // the badge when it counted only the rows on screen.
   const unreadCount = list.data?.pages[0]?.unreadCount ?? 0;
+  const newestItem = items[0];
 
   if (list.isPending) {
     return (
@@ -57,78 +90,126 @@ export function Notifications() {
     );
   }
 
-  if (items.length === 0) {
-    return (
-      <div className="empty">
-        <InboxIcon />
-        <span className="empty-text">No notifications yet.</span>
-      </div>
-    );
-  }
-
   return (
     <div>
-      {unreadCount > 0 && (
-        <div className="sheet-toolbar">
-          <span className="sheet-toolbar-label">
-            {unreadCount} unread {unreadCount === 1 ? 'notification' : 'notifications'}
-          </span>
-          <button className="btn-ghost btn-sm" disabled={markAll.isPending} onClick={() => markAll.mutate()}>
-            {markAll.isPending ? 'Clearing…' : 'Mark all read'}
+      <div className="sheet-toolbar">
+        <span className="sheet-toolbar-label">
+          {unreadCount > 0
+            ? `${unreadCount} unread ${unreadCount === 1 ? 'notification' : 'notifications'}`
+            : 'Inbox settings'}
+        </span>
+        <div className="notif-toolbar-actions">
+          {unreadCount > 0 && (
+            <button
+              className="btn-ghost btn-sm"
+              disabled={markAll.isPending}
+              onClick={() =>
+                markAll.mutate(
+                  newestItem
+                    ? { createdAt: newestItem.createdAt, notificationId: newestItem.notificationId }
+                    : undefined,
+                )
+              }
+            >
+              {markAll.isPending ? 'Clearing…' : 'Mark all read'}
+            </button>
+          )}
+          <button
+            className="btn-ghost btn-sm"
+            aria-expanded={prefsOpen}
+            onClick={() => setPrefsOpen((open) => !open)}
+          >
+            {prefsOpen ? 'Hide settings' : 'Settings'}
           </button>
+        </div>
+      </div>
+
+      {prefsOpen && (
+        <div className="notif-prefs" data-testid="notification-preferences">
+          {preferences.isPending ? (
+            <span className="notif-pref-hint">Loading preferences…</span>
+          ) : preferences.isError ? (
+            <span className="notif-pref-hint">Could not load preferences.</span>
+          ) : (
+            (preferences.data ?? []).map((pref) => (
+              <label key={pref.type} className="notif-pref-row">
+                <span>{PREFERENCE_LABELS[pref.type] ?? pref.type}</span>
+                <input
+                  type="checkbox"
+                  checked={pref.enabled}
+                  disabled={togglePreference.isPending}
+                  onChange={(e) =>
+                    togglePreference.mutate({ type: pref.type, enabled: e.target.checked })
+                  }
+                />
+              </label>
+            ))
+          )}
+          <span className="notif-pref-hint">
+            Moderation, appeal, and processing updates stay enabled.
+          </span>
         </div>
       )}
 
-      <ul className="notif-list">
-        {items.map((n) => {
-          const style = TYPE_STYLE[n.type];
-          return (
-            <li
-              key={n.notificationId}
-              data-testid={`notification-${n.notificationId}`}
-              className={`notif-item${n.read ? '' : ' unread'}`}
-            >
-              <span className={`notif-icon ${style?.tone ?? ''}`}>{style?.icon ?? <InboxIcon size={18} />}</span>
-              <div className="notif-body">
-                {/* `relatedVideoId` was fetched, validated and typed all along,
-                    but never rendered -- so "someone commented on your video"
-                    was a dead end with no way to reach the video it named.
-                    Opening it also marks the notification read, since having
-                    looked at the thing is what "read" means. */}
-                {n.relatedVideoId ? (
-                  <button
-                    type="button"
-                    className="notif-message notif-message-link"
-                    onClick={() => {
-                      if (!n.read) markRead.mutate(n.notificationId);
-                      navigate(videoPath(n.relatedVideoId as string, n.relatedCommentId));
-                    }}
-                  >
-                    {n.message}
-                  </button>
-                ) : (
-                  <div className="notif-message">{n.message}</div>
-                )}
-                <div className="notif-foot">
-                  <span className="notif-time" title={n.createdAt}>
-                    {relativeTime(n.createdAt)}
-                  </span>
-                  {!n.read && (
+      {items.length === 0 ? (
+        <div className="empty">
+          <InboxIcon />
+          <span className="empty-text">No notifications yet.</span>
+        </div>
+      ) : (
+        <ul className="notif-list">
+          {items.map((n) => {
+            const style = TYPE_STYLE[n.type];
+            return (
+              <li
+                key={n.notificationId}
+                data-testid={`notification-${n.notificationId}`}
+                className={`notif-item${n.read ? '' : ' unread'}`}
+              >
+                <span className={`notif-icon ${style?.tone ?? ''}`}>
+                  {style?.icon ?? <InboxIcon size={18} />}
+                </span>
+                <div className="notif-body">
+                  {/* `relatedVideoId` was fetched, validated and typed all along,
+                      but never rendered -- so "someone commented on your video"
+                      was a dead end with no way to reach the video it named.
+                      Opening it also marks the notification read, since having
+                      looked at the thing is what "read" means. */}
+                  {n.relatedVideoId ? (
                     <button
-                      className="btn-ghost btn-sm"
-                      onClick={() => markRead.mutate(n.notificationId)}
-                      disabled={markRead.isPending}
+                      type="button"
+                      className="notif-message notif-message-link"
+                      onClick={() => {
+                        if (!n.read) markRead.mutate(n.notificationId);
+                        navigate(videoPath(n.relatedVideoId as string, n.relatedCommentId));
+                      }}
                     >
-                      Mark read
+                      {n.message}
                     </button>
+                  ) : (
+                    <div className="notif-message">{n.message}</div>
                   )}
+                  <div className="notif-foot">
+                    <span className="notif-time" title={n.createdAt}>
+                      {relativeTime(n.createdAt)}
+                    </span>
+                    {!n.read && (
+                      <button
+                        className="btn-ghost btn-sm"
+                        onClick={() => markRead.mutate(n.notificationId)}
+                        disabled={markRead.isPending}
+                      >
+                        Mark read
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-              {!n.read && <span className="notif-dot" />}
-            </li>
-          );
-        })}
-      </ul>
+                {!n.read && <span className="notif-dot" />}
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       {list.hasNextPage && (
         <button
