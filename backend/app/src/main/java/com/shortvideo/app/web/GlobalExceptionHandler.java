@@ -492,6 +492,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.BAD_REQUEST, "Invalid cursor", e.getMessage());
     }
 
+    @ExceptionHandler(NotificationExceptions.InvalidRequest.class)
+    public ProblemDetail invalidNotificationRequest(NotificationExceptions.InvalidRequest e) {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid request", e.getMessage());
+    }
+
     /** Ineligible and revoked are reported the same way as missing, by design. */
     @ExceptionHandler(FeedExceptions.FeedItemNotFound.class)
     public ProblemDetail feedItemNotFound(FeedExceptions.FeedItemNotFound e) {

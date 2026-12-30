@@ -246,6 +246,59 @@ class NotificationDedupeIT extends AbstractDatabaseIT {
         assertThat(jdbc.queryForObject("SHOW lock_timeout", String.class)).isEqualTo("0");
     }
 
+    @Test
+    void markAllReadRespectsWatermarkAndSameTimestampTieBreaker() {
+        String creator = UUID.randomUUID().toString();
+        java.time.Instant t1 = java.time.Instant.parse("2026-12-29T10:00:00Z");
+        java.time.Instant t2 = t1.plusSeconds(1);
+        UUID olderId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID seenId = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID sameInstantNewerId = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        UUID laterId = UUID.fromString("00000000-0000-0000-0000-000000000004");
+
+        insertRow(olderId, creator, "NEW_LIKE", t1.minusSeconds(1));
+        insertRow(seenId, creator, "NEW_LIKE", t1);
+        insertRow(sameInstantNewerId, creator, "NEW_LIKE", t1);
+        insertRow(laterId, creator, "NEW_LIKE", t2);
+
+        int marked = notifications.markAllRead(creator, t1, seenId);
+
+        assertThat(marked).isEqualTo(2);
+        assertThat(notifications.listForRecipient(creator, null, 0).unreadCount()).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                        "SELECT read FROM notification.notification WHERE notification_id = ?",
+                        Boolean.class,
+                        olderId))
+                .isTrue();
+        assertThat(jdbc.queryForObject(
+                        "SELECT read FROM notification.notification WHERE notification_id = ?",
+                        Boolean.class,
+                        seenId))
+                .isTrue();
+        assertThat(jdbc.queryForObject(
+                        "SELECT read FROM notification.notification WHERE notification_id = ?",
+                        Boolean.class,
+                        sameInstantNewerId))
+                .isFalse();
+        assertThat(jdbc.queryForObject(
+                        "SELECT read FROM notification.notification WHERE notification_id = ?",
+                        Boolean.class,
+                        laterId))
+                .isFalse();
+    }
+
+    private void insertRow(UUID id, String recipient, String type, java.time.Instant createdAt) {
+        jdbc.update(
+                "INSERT INTO notification.notification ("
+                        + "notification_id, recipient_account_id, type, message, read, aggregate_version,"
+                        + " created_at, updated_at) VALUES (?, ?::uuid, ?, 'msg', false, 0, ?, ?)",
+                id,
+                recipient,
+                type,
+                java.sql.Timestamp.from(createdAt),
+                java.sql.Timestamp.from(createdAt));
+    }
+
     private static void assertLockTimeout(Throwable thrown) {
         assertThat(thrown).isNotNull();
         SQLException sqlEx = findSqlException(thrown);

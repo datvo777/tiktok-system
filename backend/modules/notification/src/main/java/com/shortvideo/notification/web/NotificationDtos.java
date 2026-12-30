@@ -1,5 +1,6 @@
 package com.shortvideo.notification.web;
 
+import com.shortvideo.notification.domain.NotificationExceptions;
 import com.shortvideo.notification.domain.NotificationService;
 import com.shortvideo.notification.domain.NotificationView;
 
@@ -16,6 +17,34 @@ public final class NotificationDtos {
                     page.items().stream().map(NotificationResponse::from).toList(),
                     page.nextCursor(),
                     page.unreadCount());
+        }
+    }
+
+    /**
+     * Optional watermark identifying the newest notification the caller actually saw, so anything
+     * that arrived between loading the list and clicking "Mark all read" stays unread.
+     */
+    public record MarkAllReadRequest(String upToCreatedAt, String upToNotificationId) {
+        public java.time.Instant parsedCreatedAt() {
+            if (upToCreatedAt == null || upToCreatedAt.isBlank()) {
+                return null;
+            }
+            try {
+                return java.time.Instant.parse(upToCreatedAt);
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new NotificationExceptions.InvalidRequest("Invalid upToCreatedAt timestamp");
+            }
+        }
+
+        public java.util.UUID parsedNotificationId() {
+            if (upToNotificationId == null || upToNotificationId.isBlank()) {
+                return null;
+            }
+            try {
+                return java.util.UUID.fromString(upToNotificationId);
+            } catch (IllegalArgumentException e) {
+                throw new NotificationExceptions.InvalidRequest("Invalid upToNotificationId");
+            }
         }
     }
 

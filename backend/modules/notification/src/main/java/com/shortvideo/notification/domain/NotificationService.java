@@ -202,7 +202,28 @@ public class NotificationService {
      */
     @Transactional
     public int markAllRead(String accountId) {
-        return repository.markAllRead(UUID.fromString(accountId));
+        return markAllRead(accountId, null, null);
+    }
+
+    /**
+     * Marks unread notifications up to the caller's last-seen watermark so notifications arriving
+     * after the list was fetched stay unread. When {@code upToCreatedAt} is null, clears all unread
+     * rows (backward-compatible behavior).
+     */
+    @Transactional
+    public int markAllRead(String accountId, Instant upToCreatedAt, UUID upToNotificationId) {
+        if (upToCreatedAt == null && upToNotificationId != null) {
+            throw new NotificationExceptions.InvalidRequest("upToNotificationId requires upToCreatedAt");
+        }
+        UUID recipient = UUID.fromString(accountId);
+        Instant now = Instant.now();
+        if (upToCreatedAt == null) {
+            return repository.markAllRead(recipient, now);
+        }
+        if (upToNotificationId == null) {
+            return repository.markAllReadUpTo(recipient, upToCreatedAt, now);
+        }
+        return repository.markAllReadUpToPosition(recipient, upToCreatedAt, upToNotificationId, now);
     }
 
     /** Default page size; the client may ask for less, never for more. */

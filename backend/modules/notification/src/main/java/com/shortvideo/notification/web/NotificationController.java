@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -41,13 +43,18 @@ public class NotificationController {
     }
 
     /**
-     * One statement instead of one request per notification, and it clears the
-     * caller's whole history rather than only the rows the client had fetched.
+     * One statement instead of one request per notification. Accepts an optional watermark of the
+     * newest item the caller actually saw so newly arriving notifications stay unread.
      */
     @PostMapping("/read-all")
-    @Operation(summary = "Mark all of the caller's notifications as read")
-    public NotificationDtos.MarkAllReadResponse markAllRead(@AuthenticationPrincipal AuthenticatedAccount caller) {
-        return new NotificationDtos.MarkAllReadResponse(notificationService.markAllRead(caller.accountId()));
+    @Operation(summary = "Mark the caller's seen notifications as read")
+    public NotificationDtos.MarkAllReadResponse markAllRead(
+            @AuthenticationPrincipal AuthenticatedAccount caller,
+            @RequestBody(required = false) NotificationDtos.MarkAllReadRequest request) {
+        Instant upToCreatedAt = request == null ? null : request.parsedCreatedAt();
+        UUID upToNotificationId = request == null ? null : request.parsedNotificationId();
+        return new NotificationDtos.MarkAllReadResponse(
+                notificationService.markAllRead(caller.accountId(), upToCreatedAt, upToNotificationId));
     }
 
     @PostMapping("/{notificationId}/read")

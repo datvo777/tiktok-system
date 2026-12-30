@@ -1,6 +1,7 @@
 package com.shortvideo.notification.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.shortvideo.shared.outbox.OutboxWriter;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -133,5 +135,24 @@ class NotificationServiceTest {
         order.verify(repository).recordRemovedComment(removed);
         verify(repository, never()).removeComment(any());
         verify(repository, never()).repointOrRetract(any(), any());
+    }
+
+    @Test
+    void markAllReadRoutesToTheMatchingWatermarkQueryAndRejectsIdWithoutTimestamp() {
+        NotificationJpaRepository repository = mock(NotificationJpaRepository.class);
+        NotificationService service = new NotificationService(repository, null);
+        UUID recipient = UUID.randomUUID();
+        Instant cutoff = Instant.parse("2026-12-29T10:00:00Z");
+        UUID cutoffId = UUID.randomUUID();
+
+        when(repository.markAllRead(eq(recipient), any())).thenReturn(5);
+        when(repository.markAllReadUpTo(eq(recipient), eq(cutoff), any())).thenReturn(3);
+        when(repository.markAllReadUpToPosition(eq(recipient), eq(cutoff), eq(cutoffId), any())).thenReturn(2);
+
+        assertThat(service.markAllRead(recipient.toString())).isEqualTo(5);
+        assertThat(service.markAllRead(recipient.toString(), cutoff, null)).isEqualTo(3);
+        assertThat(service.markAllRead(recipient.toString(), cutoff, cutoffId)).isEqualTo(2);
+        assertThatThrownBy(() -> service.markAllRead(recipient.toString(), null, cutoffId))
+                .isInstanceOf(NotificationExceptions.InvalidRequest.class);
     }
 }

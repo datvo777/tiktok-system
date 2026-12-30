@@ -11,5 +11,10 @@ public final class NotificationExceptions {
         public NotificationNotFound(String message) { super(message); }
     }
 
+    /** Invalid notification request parameter (e.g. malformed watermark or non-mutable type). */
+    public static class InvalidRequest extends RuntimeException {
+        public InvalidRequest(String message) { super(message); }
+    }
+
     private NotificationExceptions() {}
 }

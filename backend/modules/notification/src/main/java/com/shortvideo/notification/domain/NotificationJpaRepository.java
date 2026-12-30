@@ -49,10 +49,47 @@ interface NotificationJpaRepository extends JpaRepository<NotificationEntity, UU
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
-            UPDATE NotificationEntity n SET n.read = true
+            UPDATE NotificationEntity n SET n.read = true, n.updatedAt = :now
             WHERE n.recipientAccountId = :recipientId AND n.read = false AND n.retractedAt IS NULL
             """)
-    int markAllRead(@Param("recipientId") UUID recipientAccountId);
+    int markAllRead(@Param("recipientId") UUID recipientAccountId, @Param("now") Instant now);
+
+    /**
+     * Marks unread notifications up to and including the given server-issued timestamp so items
+     * that arrived after the client loaded its list remain unread.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE NotificationEntity n SET n.read = true, n.updatedAt = :now
+            WHERE n.recipientAccountId = :recipientId
+              AND n.read = false
+              AND n.retractedAt IS NULL
+              AND n.createdAt <= :upToCreatedAt
+            """)
+    int markAllReadUpTo(
+            @Param("recipientId") UUID recipientAccountId,
+            @Param("upToCreatedAt") Instant upToCreatedAt,
+            @Param("now") Instant now);
+
+    /**
+     * Tie-broken watermark matching the list ordering {@code (createdAt DESC, notificationId DESC)}:
+     * rows with the same instant but a higher id arrived "ahead" of the client's top item and stay
+     * unread.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE NotificationEntity n SET n.read = true, n.updatedAt = :now
+            WHERE n.recipientAccountId = :recipientId
+              AND n.read = false
+              AND n.retractedAt IS NULL
+              AND (n.createdAt < :upToCreatedAt
+                   OR (n.createdAt = :upToCreatedAt AND n.notificationId <= :upToNotificationId))
+            """)
+    int markAllReadUpToPosition(
+            @Param("recipientId") UUID recipientAccountId,
+            @Param("upToCreatedAt") Instant upToCreatedAt,
+            @Param("upToNotificationId") UUID upToNotificationId,
+            @Param("now") Instant now);
 
     long countByRecipientAccountIdAndReadIsFalseAndRetractedAtIsNull(UUID recipientAccountId);
 
