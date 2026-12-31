@@ -125,6 +125,24 @@ class FeedServiceSessionRankingTest {
     }
 
     @Test
+    void aRevokedVideoOrCreatorIsDroppedFromTheSharedAnonymousCache() {
+        // Populate the shared anonymous ranking cache.
+        ids(service.feed(null, 0));
+        String revokedVideo = freshnessOrder().get(2);
+        String suspendedCreator = "creator-" + freshnessOrder().get(5);
+        revokedVideos.add(revokedVideo);
+        when(revocations.activeAmong(eq(RevocationSubject.ACCOUNT), anyCollection()))
+                .thenReturn(Set.of(suspendedCreator));
+
+        List<String> secondGuest = ids(service.feed(null, 0));
+
+        assertThat(secondGuest)
+                .doesNotContain(revokedVideo)
+                .doesNotContain(freshnessOrder().get(5))
+                .hasSize(18);
+    }
+
+    @Test
     void aCachedRankingHoldsReferencesOnlyAndPagesCarryTheCurrentMetadata() {
         service.feed(VIEWER, 0);
         assertThat(cache.values.get(VIEWER)).allSatisfy(ref -> assertThat(ref).isInstanceOf(FeedRef.class));

@@ -134,11 +134,12 @@ public class FeedService {
         int from = (int) Math.min((long) page * pageSize, ranking.size());
         int to = Math.min(from + pageSize, ranking.size());
         List<FeedItemView> items = ranking.slice(from, to, this::hydrate);
-        if (fromCache && sessionRanking) {
-            // The ranking can now outlive a moderation decision by minutes. Dropping
-            // revoked rows from the slice, rather than from the stored ranking, keeps
-            // the offsets stable. The gateway still re-authorizes playback (Rule 12);
-            // this only spares the viewer a video that will not play.
+        if (fromCache) {
+            // A cached ranking — whether a signed-in viewer's session ranking or the
+            // shared anonymous ranking — can outlive a moderation decision or account
+            // suspension. Dropping revoked rows from the slice, rather than from the
+            // stored ranking, keeps the offsets stable. The gateway still re-authorizes
+            // playback (Rule 12); this spares viewers a video that will not play.
             items = withoutRevoked(items);
         }
         recordPageServed(viewerId, scope, page, from < ranking.size() && to == ranking.size());
