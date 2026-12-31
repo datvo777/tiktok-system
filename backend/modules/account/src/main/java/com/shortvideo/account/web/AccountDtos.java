@@ -5,6 +5,7 @@ import com.shortvideo.account.api.AccountView;
 import com.shortvideo.account.domain.AdminAccountView;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
@@ -22,6 +23,8 @@ public final class AccountDtos {
             @NotBlank @Size(max = 200) String password) {}
 
     public record SuspendRequest(@Size(max = 100) String reason) {}
+
+    public record ReinstateRequest(@Size(max = 100) String reason, @NotNull Long blockingVersion) {}
 
     /**
      * PATCH semantics: a null field is left alone, so a client can change one
@@ -81,10 +84,22 @@ public final class AccountDtos {
     }
 
     public record AdminAccountResponse(
-            String accountId, String email, String displayName, AccountState state, Set<String> roles, Instant createdAt) {
+            String accountId,
+            String email,
+            String displayName,
+            AccountState state,
+            Set<String> roles,
+            Instant createdAt,
+            Long blockingVersion) {
         public static AdminAccountResponse from(AdminAccountView view) {
             return new AdminAccountResponse(
-                    view.accountId(), view.email(), view.displayName(), view.state(), view.roles(), view.createdAt());
+                    view.accountId(),
+                    view.email(),
+                    view.displayName(),
+                    view.state(),
+                    view.roles(),
+                    view.createdAt(),
+                    view.blockingVersion());
         }
     }
 

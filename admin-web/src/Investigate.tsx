@@ -235,7 +235,15 @@ function AccountInvestigation() {
   });
 
   const reinstateMutation = useMutation({
-    mutationFn: ({ accountId, reason }: { accountId: string; reason: string }) => reinstateAccount(accountId, reason),
+    mutationFn: ({
+      accountId,
+      reason,
+      blockingVersion,
+    }: {
+      accountId: string;
+      reason: string;
+      blockingVersion: number;
+    }) => reinstateAccount(accountId, reason, blockingVersion),
     onSuccess: () => {
       pushToast('success', 'Account reinstated.');
       search.mutate();
@@ -305,10 +313,24 @@ function AccountInvestigation() {
                     Suspend
                   </button>
                   <button
-                    disabled={account.state === 'ACTIVE' || reinstateMutation.isPending}
-                    onClick={() =>
-                      reinstateMutation.mutate({ accountId: account.accountId, reason: reasons[account.accountId] ?? '' })
+                    disabled={
+                      account.state === 'ACTIVE' ||
+                      account.blockingVersion === null ||
+                      reinstateMutation.isPending
                     }
+                    title={
+                      account.state !== 'ACTIVE' && account.blockingVersion === null
+                        ? 'Missing blocking version; reload the search results.'
+                        : undefined
+                    }
+                    onClick={() => {
+                      if (account.blockingVersion === null) return;
+                      reinstateMutation.mutate({
+                        accountId: account.accountId,
+                        reason: reasons[account.accountId] ?? '',
+                        blockingVersion: account.blockingVersion,
+                      });
+                    }}
                   >
                     Reinstate
                   </button>

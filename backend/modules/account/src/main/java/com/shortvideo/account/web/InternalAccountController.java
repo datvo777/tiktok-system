@@ -66,8 +66,8 @@ public class InternalAccountController {
     public AccountDtos.AccountResponse reinstate(
             @PathVariable UUID accountId,
             @AuthenticationPrincipal AuthenticatedAccount caller,
-            @RequestBody(required = false) AccountDtos.SuspendRequest request) {
-        return AccountDtos.AccountResponse.from(accountService.changeState(
-                accountId.toString(), AccountState.ACTIVE, request == null ? null : request.reason(), caller.accountId()));
+            @Valid @RequestBody AccountDtos.ReinstateRequest request) {
+        return AccountDtos.AccountResponse.from(accountService.reinstate(
+                accountId.toString(), request.reason(), caller.accountId(), request.blockingVersion()));
     }
 }

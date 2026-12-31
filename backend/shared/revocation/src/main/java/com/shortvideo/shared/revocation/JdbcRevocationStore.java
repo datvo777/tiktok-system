@@ -61,6 +61,11 @@ public class JdbcRevocationStore implements DurableRevocationWriter, DurableRevo
             WHERE subject_type = ? AND active = true AND subject_id = ANY(?)
             """;
 
+    private static final String ACTIVE_BLOCKING_VERSIONS = """
+            SELECT subject_id, blocking_version FROM platform.revocation
+            WHERE subject_type = ? AND source_type = ? AND active = true AND subject_id = ANY(?)
+            """;
+
     /**
      * Keyset pages over the primary key, so the rebuild never holds more than one page: the order is
      * the key's own, which also keeps every source of one subject adjacent.
@@ -152,6 +157,30 @@ public class JdbcRevocationStore implements DurableRevocationWriter, DurableRevo
     @Override
     public java.util.Set<String> activeAmong(RevocationSubject subjectType, java.util.Collection<String> subjectIds) {
         return activeAmongStored(subjectType.name(), subjectIds);
+    }
+
+    @Override
+    public java.util.Map<String, Long> activeBlockingVersions(
+            RevocationSubject subjectType,
+            RevocationSource sourceType,
+            java.util.Collection<String> subjectIds) {
+        if (subjectIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        String[] ids = subjectIds.toArray(String[]::new);
+        java.util.Map<String, Long> versions = new java.util.HashMap<>();
+        jdbc.query(
+                ACTIVE_BLOCKING_VERSIONS,
+                rs -> {
+                    long version = rs.getLong("blocking_version");
+                    if (!rs.wasNull()) {
+                        versions.put(rs.getString("subject_id"), version);
+                    }
+                },
+                subjectType.name(),
+                sourceType.storedValue(),
+                ids);
+        return versions;
     }
 
     /** {@link #activeAmong} by the stored {@code subject_type}, which the rebuild reads back from cache keys. */

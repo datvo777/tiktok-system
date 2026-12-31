@@ -26,4 +26,15 @@ public interface DurableRevocationReader {
      * @return the subset of {@code subjectIds} with an active revocation.
      */
     java.util.Set<String> activeAmong(RevocationSubject subjectType, java.util.Collection<String> subjectIds);
+
+    /**
+     * Batched lookup of the {@code blocking_version} stored on each active revocation
+     * for one source, so admin surfaces can echo back the version they reviewed.
+     *
+     * @return subjectId to blockingVersion for subjects currently blocked by {@code sourceType}.
+     */
+    java.util.Map<String, Long> activeBlockingVersions(
+            RevocationSubject subjectType,
+            RevocationSource sourceType,
+            java.util.Collection<String> subjectIds);
 }

@@ -353,6 +353,7 @@ const adminAccountSchema = s.object({
   state: s.string,
   roles: s.array(s.string),
   createdAt: s.string,
+  blockingVersion: s.nullable(s.number),
 });
 export type AdminAccount = Infer<typeof adminAccountSchema>;
 
@@ -370,8 +371,15 @@ export async function suspendAccount(accountId: string, reason: string): Promise
   await requestNoContent(`/internal/v1/accounts/${accountId}/suspend`, jsonBody({ reason }));
 }
 
-export async function reinstateAccount(accountId: string, reason: string): Promise<void> {
-  await requestNoContent(`/internal/v1/accounts/${accountId}/reinstate`, jsonBody({ reason }));
+export async function reinstateAccount(
+  accountId: string,
+  reason: string,
+  blockingVersion: number,
+): Promise<void> {
+  await requestNoContent(
+    `/internal/v1/accounts/${accountId}/reinstate`,
+    jsonBody({ reason, blockingVersion }),
+  );
 }
 
 const playbackSessionSchema = s.object({

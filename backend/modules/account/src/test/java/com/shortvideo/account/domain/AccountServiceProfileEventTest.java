@@ -12,6 +12,7 @@ import com.shortvideo.shared.audit.AdminActionRecorder;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.outbox.OutboxWriter;
+import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.DurableRevocationWriter;
 import com.shortvideo.shared.security.CredentialFreshnessCache;
 import java.util.Optional;
@@ -32,6 +33,7 @@ class AccountServiceProfileEventTest {
             mock(PasswordEncoder.class),
             outbox,
             mock(DurableRevocationWriter.class),
+            mock(DurableRevocationReader.class),
             mock(CredentialFreshnessCache.class),
             mock(AdminActionRecorder.class),
             mock(PlatformTransactionManager.class));

@@ -11,4 +11,10 @@ import java.util.Set;
  * Never exposed outside the account module's own admin controller.
  */
 public record AdminAccountView(
-        String accountId, String email, String displayName, AccountState state, Set<String> roles, Instant createdAt) {}
+        String accountId,
+        String email,
+        String displayName,
+        AccountState state,
+        Set<String> roles,
+        Instant createdAt,
+        Long blockingVersion) {}

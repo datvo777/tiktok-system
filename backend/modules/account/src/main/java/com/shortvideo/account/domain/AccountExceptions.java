@@ -28,5 +28,13 @@ public final class AccountExceptions {
         public AccountNotActive(String message) { super(message); }
     }
 
+    public static class CannotSuspendSelf extends RuntimeException {
+        public CannotSuspendSelf(String message) { super(message); }
+    }
+
+    public static class CannotSuspendLastAdmin extends RuntimeException {
+        public CannotSuspendLastAdmin(String message) { super(message); }
+    }
+
     private AccountExceptions() {}
 }

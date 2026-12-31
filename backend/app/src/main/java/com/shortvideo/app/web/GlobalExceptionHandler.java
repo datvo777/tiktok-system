@@ -259,6 +259,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.NOT_FOUND, "Not found", e.getMessage());
     }
 
+    @ExceptionHandler({AccountExceptions.CannotSuspendSelf.class, AccountExceptions.CannotSuspendLastAdmin.class})
+    public ProblemDetail invalidAccountSuspension(RuntimeException e) {
+        return problem(HttpStatus.CONFLICT, "Invalid account state change", e.getMessage());
+    }
+
     @ExceptionHandler(InvalidMediaPathException.class)
     public ProblemDetail badMediaPath(InvalidMediaPathException e) {
         // No media bytes, and no echo of the rejected path.

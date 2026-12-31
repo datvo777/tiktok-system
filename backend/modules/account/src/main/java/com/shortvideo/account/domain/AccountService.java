@@ -11,6 +11,7 @@ import com.shortvideo.shared.events.AggregateTypes;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
 import com.shortvideo.shared.outbox.OutboxWriter;
+import com.shortvideo.shared.revocation.DurableRevocationReader;
 import com.shortvideo.shared.revocation.DurableRevocationWriter;
 import com.shortvideo.shared.revocation.RevocationClearCommand;
 import com.shortvideo.shared.revocation.RevocationCommand;
@@ -30,6 +31,7 @@ import java.util.stream.Collectors;
 import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -59,6 +61,7 @@ public class AccountService implements AccountDirectory {
     private final PasswordEncoder passwordEncoder;
     private final OutboxWriter outboxWriter;
     private final DurableRevocationWriter revocationWriter;
+    private final DurableRevocationReader revocationReader;
     private final CredentialFreshnessCache credentialFreshnessCache;
     private final AdminActionRecorder auditRecorder;
     private final TransactionTemplate transactions;
@@ -68,6 +71,7 @@ public class AccountService implements AccountDirectory {
             PasswordEncoder passwordEncoder,
             OutboxWriter outboxWriter,
             DurableRevocationWriter revocationWriter,
+            DurableRevocationReader revocationReader,
             CredentialFreshnessCache credentialFreshnessCache,
             AdminActionRecorder auditRecorder,
             PlatformTransactionManager transactionManager) {
@@ -75,6 +79,7 @@ public class AccountService implements AccountDirectory {
         this.passwordEncoder = passwordEncoder;
         this.outboxWriter = outboxWriter;
         this.revocationWriter = revocationWriter;
+        this.revocationReader = revocationReader;
         this.credentialFreshnessCache = credentialFreshnessCache;
         this.auditRecorder = auditRecorder;
         this.transactions = new TransactionTemplate(transactionManager);
@@ -167,9 +172,66 @@ public class AccountService implements AccountDirectory {
 
     @Transactional
     public AccountView changeState(String accountId, AccountState next, String reason, String actorAccountId) {
+        return applyStateChange(accountId, next, reason, actorAccountId, null);
+    }
+
+    /**
+     * Reinstates a suspended or restricted account only when the caller's
+     * {@code expectedBlockingVersion} matches the active revocation record, so a
+     * stale admin view cannot clear a newer suspension.
+     */
+    @Transactional
+    public AccountView reinstate(String accountId, String reason, String actorAccountId, long expectedBlockingVersion) {
+        return applyStateChange(accountId, AccountState.ACTIVE, reason, actorAccountId, expectedBlockingVersion);
+    }
+
+    private AccountView applyStateChange(
+            String accountId,
+            AccountState next,
+            String reason,
+            String actorAccountId,
+            Long expectedBlockingVersion) {
+        UUID targetId = parseId(accountId);
+        if (next != AccountState.ACTIVE && targetId.toString().equals(actorAccountId)) {
+            throw new AccountExceptions.CannotSuspendSelf("You cannot suspend or restrict your own account");
+        }
+
+        // Lock ordering: for a restrictive change targeting an admin, lock every active
+        // admin row in ascending account_id order before loading the target entity. That
+        // prevents both mutual-suspension deadlocks and the two-admins-suspend-each-other
+        // race, and the row lock ensures a concurrent profile/password write does not
+        // make a suspension fail with 409.
+        List<UUID> lockedActiveAdmins = null;
+        if (next != AccountState.ACTIVE) {
+            String rawRoles = repository
+                    .findRolesByAccountId(targetId)
+                    .orElseThrow(() -> new AccountExceptions.AccountNotFound("No such account"));
+            if (RoleParser.parse(rawRoles).contains("ADMIN")) {
+                lockedActiveAdmins = repository.lockActiveAdminIds();
+            }
+        }
+
         AccountEntity account = repository
-                .findById(parseId(accountId))
+                .findByIdForUpdate(targetId)
                 .orElseThrow(() -> new AccountExceptions.AccountNotFound("No such account"));
+
+        if (next != AccountState.ACTIVE
+                && account.getState() == AccountState.ACTIVE
+                && rolesOf(account).contains("ADMIN")) {
+            if (lockedActiveAdmins == null) {
+                // Target became an admin between the scalar role check and acquiring the row lock;
+                // refuse rather than locking the admin set out of order.
+                throw new ObjectOptimisticLockingFailureException(AccountEntity.class, targetId);
+            }
+            boolean anotherActiveAdminExists = lockedActiveAdmins.stream().anyMatch(id -> !id.equals(targetId));
+            if (!anotherActiveAdminExists) {
+                throw new AccountExceptions.CannotSuspendLastAdmin("Cannot suspend or restrict the last active admin");
+            }
+        }
+
+        if (next == AccountState.ACTIVE && account.getState() == AccountState.ACTIVE) {
+            return toView(account);
+        }
 
         long previousVersion = account.getAggregateVersion();
         account.transitionTo(next);
@@ -183,8 +245,9 @@ public class AccountService implements AccountDirectory {
         // Restrictive changes must fail closed and take effect immediately (Rule 8,
         // brief section 16); permissive changes may clear only their own source.
         if (next == AccountState.ACTIVE) {
+            long versionToClear = expectedBlockingVersion != null ? expectedBlockingVersion : previousVersion;
             revocationWriter.clear(new RevocationClearCommand(
-                    RevocationSubject.ACCOUNT, saved.getAccountId().toString(), SUSPENSION_SOURCE, previousVersion));
+                    RevocationSubject.ACCOUNT, saved.getAccountId().toString(), SUSPENSION_SOURCE, versionToClear));
         } else {
             revocationWriter.activate(new RevocationCommand(
                     RevocationSubject.ACCOUNT,
@@ -207,11 +270,17 @@ public class AccountService implements AccountDirectory {
     /** Admin search by email substring, newest accounts first. */
     @Transactional(readOnly = true)
     public List<AdminAccountView> search(String emailFragment, int limit) {
-        return repository
-                .findByEmailContainingIgnoreCaseOrderByCreatedAtDesc(Emails.normalise(emailFragment), PageRequest.of(0, limit))
-                .stream()
-                .map(a -> new AdminAccountView(
-                        a.getAccountId().toString(), a.getEmail(), a.getDisplayName(), a.getState(), rolesOf(a), a.getCreatedAt()))
+        List<AccountEntity> rows = repository.findByEmailContainingIgnoreCaseOrderByCreatedAtDesc(
+                Emails.normalise(emailFragment), PageRequest.of(0, limit));
+        List<String> ids = rows.stream().map(a -> a.getAccountId().toString()).toList();
+        Map<String, Long> blockingVersions =
+                revocationReader.activeBlockingVersions(RevocationSubject.ACCOUNT, SUSPENSION_SOURCE, ids);
+        return rows.stream()
+                .map(a -> {
+                    String id = a.getAccountId().toString();
+                    return new AdminAccountView(
+                            id, a.getEmail(), a.getDisplayName(), a.getState(), rolesOf(a), a.getCreatedAt(), blockingVersions.get(id));
+                })
                 .toList();
     }
 
