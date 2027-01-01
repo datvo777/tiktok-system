@@ -322,6 +322,7 @@ public class AccountService implements AccountDirectory {
         AccountEntity account = repository
                 .findById(parseId(accountId))
                 .orElseThrow(() -> new AccountExceptions.AccountNotFound("No such account"));
+        requireActive(account);
 
         if (!handle.equals(account.getHandleLower()) && repository.existsByHandleLower(handle)) {
             throw new AccountExceptions.InvalidHandle("That username is taken");
@@ -382,6 +383,7 @@ public class AccountService implements AccountDirectory {
         AccountEntity account = repository
                 .findById(parseId(accountId))
                 .orElseThrow(() -> new AccountExceptions.AccountNotFound("No such account"));
+        requireActive(account);
         String trimmedName = displayName == null ? null : displayName.trim();
         if (trimmedName != null && trimmedName.isEmpty()) {
             throw new AccountExceptions.InvalidProfile("Display name cannot be blank");
@@ -407,6 +409,7 @@ public class AccountService implements AccountDirectory {
         AccountEntity account = repository
                 .findById(parseId(accountId))
                 .orElseThrow(() -> new AccountExceptions.AccountNotFound("No such account"));
+        requireActive(account);
         if (!passwordEncoder.matches(currentPassword, account.getPasswordHash())) {
             throw new AccountExceptions.InvalidCredentials("Current password is incorrect");
         }
@@ -593,6 +596,12 @@ public class AccountService implements AccountDirectory {
                 account.getState(),
                 account.getAggregateVersion(),
                 account.getCreatedAt());
+    }
+
+    private static void requireActive(AccountEntity account) {
+        if (account.getState() != AccountState.ACTIVE) {
+            throw new AccountExceptions.AccountNotActive("Account is not active");
+        }
     }
 
     private static UUID parseId(String accountId) {

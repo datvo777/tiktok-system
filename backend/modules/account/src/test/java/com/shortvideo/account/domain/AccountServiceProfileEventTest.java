@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.shortvideo.account.api.AccountState;
 import com.shortvideo.shared.audit.AdminActionRecorder;
 import com.shortvideo.shared.events.EventEnvelope;
 import com.shortvideo.shared.events.EventTypes;
@@ -28,9 +29,10 @@ class AccountServiceProfileEventTest {
 
     private final AccountJpaRepository repository = mock(AccountJpaRepository.class);
     private final OutboxWriter outbox = mock(OutboxWriter.class);
+    private final PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
     private final AccountService service = new AccountService(
             repository,
-            mock(PasswordEncoder.class),
+            passwordEncoder,
             outbox,
             mock(DurableRevocationWriter.class),
             mock(DurableRevocationReader.class),
@@ -95,6 +97,24 @@ class AccountServiceProfileEventTest {
         assertThatThrownBy(() -> service.changeHandle(id.toString(), "newhandle"))
                 .isInstanceOf(AccountExceptions.InvalidHandle.class);
 
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void nonActiveAccountCannotUpdateProfileHandleOrPassword() {
+        account.transitionTo(AccountState.SUSPENDED);
+        when(repository.findById(id)).thenReturn(Optional.of(account));
+
+        assertThatThrownBy(() -> service.updateProfile(id.toString(), "New Name", null))
+                .isInstanceOf(AccountExceptions.AccountNotActive.class);
+        assertThatThrownBy(() -> service.changeHandle(id.toString(), "newhandle"))
+                .isInstanceOf(AccountExceptions.AccountNotActive.class);
+        assertThatThrownBy(() -> service.changePassword(id.toString(), "old-pass", "new-password-123"))
+                .isInstanceOf(AccountExceptions.AccountNotActive.class);
+
+        verify(repository, never()).existsByHandleLower(any());
+        verify(passwordEncoder, never()).matches(any(), any());
+        verify(repository, never()).saveAndFlush(any());
         verify(outbox, never()).append(any());
     }
 }
