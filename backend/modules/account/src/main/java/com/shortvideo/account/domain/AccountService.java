@@ -31,7 +31,6 @@ import java.util.stream.Collectors;
 import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -196,21 +195,12 @@ public class AccountService implements AccountDirectory {
             throw new AccountExceptions.CannotSuspendSelf("You cannot suspend or restrict your own account");
         }
 
-        // Lock ordering: for a restrictive change targeting an admin, lock every active
-        // admin row in ascending account_id order before loading the target entity. That
-        // prevents both mutual-suspension deadlocks and the two-admins-suspend-each-other
-        // race, and the row lock ensures a concurrent profile/password write does not
-        // make a suspension fail with 409.
-        List<UUID> lockedActiveAdmins = null;
-        if (next != AccountState.ACTIVE) {
-            String rawRoles = repository
-                    .findRolesByAccountId(targetId)
-                    .orElseThrow(() -> new AccountExceptions.AccountNotFound("No such account"));
-            if (RoleParser.parse(rawRoles).contains("ADMIN")) {
-                lockedActiveAdmins = repository.lockActiveAdminIds();
-            }
-        }
-
+        // Lock the target row first so a concurrent profile/password write does not fail a
+        // suspension with 409. When deactivating an active admin, serialise the last-admin check
+        // through a transaction advisory lock rather than row-locking every admin: lock ordering is
+        // strictly Row(targetId) -> Advisory(active_admin_guard), and existsAnotherActiveAdmin runs
+        // as a separate non-locking MVCC statement (taking a fresh READ COMMITTED snapshot after
+        // the advisory lock unblocks) backed by account_active_admin_idx.
         AccountEntity account = repository
                 .findByIdForUpdate(targetId)
                 .orElseThrow(() -> new AccountExceptions.AccountNotFound("No such account"));
@@ -218,13 +208,8 @@ public class AccountService implements AccountDirectory {
         if (next != AccountState.ACTIVE
                 && account.getState() == AccountState.ACTIVE
                 && rolesOf(account).contains("ADMIN")) {
-            if (lockedActiveAdmins == null) {
-                // Target became an admin between the scalar role check and acquiring the row lock;
-                // refuse rather than locking the admin set out of order.
-                throw new ObjectOptimisticLockingFailureException(AccountEntity.class, targetId);
-            }
-            boolean anotherActiveAdminExists = lockedActiveAdmins.stream().anyMatch(id -> !id.equals(targetId));
-            if (!anotherActiveAdminExists) {
+            repository.acquireActiveAdminGuardLock();
+            if (!repository.existsAnotherActiveAdmin(targetId)) {
                 throw new AccountExceptions.CannotSuspendLastAdmin("Cannot suspend or restrict the last active admin");
             }
         }

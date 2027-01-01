@@ -78,15 +78,17 @@ class AccountSuspensionGuardsIT extends AbstractDatabaseIT {
                 """
                 SELECT account_id FROM account.account
                 WHERE state = 'ACTIVE'
-                  AND 'ADMIN' = ANY(ARRAY(SELECT upper(trim(r)) FROM unnest(string_to_array(roles, ',')) AS r))
+                  AND upper(roles) ~ '(^|,)[[:space:]]*ADMIN[[:space:]]*(,|$)'
                 """,
                 UUID.class);
         for (UUID id : otherActiveAdmins) {
             jdbc.update("UPDATE account.account SET state = 'SUSPENDED' WHERE account_id = ?", id);
         }
         try {
-            // Free-text roles with lowercase and whitespace must still count as ADMIN.
+            // Free-text roles with lowercase and whitespace must still count as ADMIN, while
+            // role names that merely contain ADMIN as a substring must not count as a backup admin.
             AccountWithToken lastAdmin = createAccount("user, admin ");
+            createAccount("USER,SUPER_ADMIN,ADMIN_VIEWER");
             String externalActorId = UUID.randomUUID().toString();
 
             ResponseEntity<Map> response = post(
@@ -114,7 +116,7 @@ class AccountSuspensionGuardsIT extends AbstractDatabaseIT {
                 """
                 SELECT account_id FROM account.account
                 WHERE state = 'ACTIVE'
-                  AND 'ADMIN' = ANY(ARRAY(SELECT upper(trim(r)) FROM unnest(string_to_array(roles, ',')) AS r))
+                  AND upper(roles) ~ '(^|,)[[:space:]]*ADMIN[[:space:]]*(,|$)'
                 """,
                 UUID.class);
         for (UUID id : otherActiveAdmins) {
@@ -163,6 +165,56 @@ class AccountSuspensionGuardsIT extends AbstractDatabaseIT {
                 jdbc.update("UPDATE account.account SET state = 'ACTIVE' WHERE account_id = ?", id);
             }
         }
+    }
+
+    @Test
+    void activeAdminCheckUsesPartialIndexAndDoesNotWaitOnUnrelatedAdminRowLock() throws Exception {
+        AccountWithToken actorAdmin = createAccount("USER,ADMIN");
+        AccountWithToken targetAdmin = createAccount("USER,ADMIN");
+        AccountWithToken unrelatedAdmin = createAccount("USER,ADMIN");
+
+        List<String> plan = transactions.execute(status -> {
+            jdbc.execute("SET LOCAL enable_seqscan = off");
+            return jdbc.queryForList(
+                    """
+                    EXPLAIN (COSTS OFF)
+                    SELECT 1 FROM account.account
+                    WHERE state = 'ACTIVE'
+                      AND upper(roles) ~ '(^|,)[[:space:]]*ADMIN[[:space:]]*(,|$)'
+                      AND account_id <> ?
+                    LIMIT 1
+                    """,
+                    String.class,
+                    targetAdmin.id());
+        });
+        assertThat(String.join("\n", plan))
+                .contains("account_active_admin_idx")
+                .doesNotContain("Seq Scan");
+
+        CountDownLatch unrelatedRowLocked = new CountDownLatch(1);
+        CountDownLatch suspensionFinished = new CountDownLatch(1);
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(1)) {
+            Future<?> holder = pool.submit(() -> transactions.executeWithoutResult(status -> {
+                jdbc.queryForObject(
+                        "SELECT account_id FROM account.account WHERE account_id = ? FOR UPDATE",
+                        UUID.class,
+                        unrelatedAdmin.id());
+                unrelatedRowLocked.countDown();
+                await(suspensionFinished);
+            }));
+
+            await(unrelatedRowLocked);
+            try {
+                accountService.changeState(
+                        targetAdmin.id().toString(), AccountState.SUSPENDED, "policy", actorAdmin.id().toString());
+            } finally {
+                suspensionFinished.countDown();
+            }
+            holder.get(5, TimeUnit.SECONDS);
+        }
+
+        assertThat(stateOf(targetAdmin.id())).isEqualTo(AccountState.SUSPENDED);
     }
 
     @Test

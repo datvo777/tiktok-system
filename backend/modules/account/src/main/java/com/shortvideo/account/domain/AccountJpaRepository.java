@@ -34,25 +34,33 @@ interface AccountJpaRepository extends JpaRepository<AccountEntity, UUID> {
     /** Next page of that same scan, continuing after the previous page's last id. */
     List<AccountEntity> findByAccountIdGreaterThanOrderByAccountIdAsc(UUID accountId, Pageable pageable);
 
-    /** Scalar lookup so lock-ordering decisions do not cache a stale entity in the persistence context. */
-    @Query("SELECT a.roles FROM AccountEntity a WHERE a.accountId = :accountId")
-    Optional<String> findRolesByAccountId(@Param("accountId") UUID accountId);
-
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM AccountEntity a WHERE a.accountId = :accountId")
     Optional<AccountEntity> findByIdForUpdate(@Param("accountId") UUID accountId);
 
     /**
-     * Locks every active admin row in deterministic {@code account_id} order so concurrent
-     * admin suspensions cannot deadlock and cannot both observe another active admin.
-     * Role token normalisation matches {@link com.shortvideo.shared.security.RoleParser}.
+     * Serialises transitions that remove active {@code ADMIN} status without row-locking unrelated
+     * admins. Must execute as its own statement <em>before</em> {@link #existsAnotherActiveAdmin}
+     * under {@code READ COMMITTED} so the existence check takes a fresh post-lock snapshot.
      */
-    @Query(value = """
-            SELECT account_id FROM account.account
-            WHERE state = 'ACTIVE'
-              AND 'ADMIN' = ANY(ARRAY(SELECT upper(trim(r)) FROM unnest(string_to_array(roles, ',')) AS r))
-            ORDER BY account_id
-            FOR UPDATE
-            """, nativeQuery = true)
-    List<UUID> lockActiveAdminIds();
+    @Query(
+            value = "SELECT true FROM pg_advisory_xact_lock(hashtext('account'), hashtext('active_admin_guard'))",
+            nativeQuery = true)
+    boolean acquireActiveAdminGuardLock();
+
+    /**
+     * Non-locking MVCC check backed by {@code account_active_admin_idx} (V67). Role token matching
+     * agrees with {@link com.shortvideo.shared.security.RoleParser}.
+     */
+    @Query(
+            value = """
+            SELECT EXISTS (
+                SELECT 1 FROM account.account
+                WHERE state = 'ACTIVE'
+                  AND upper(roles) ~ '(^|,)[[:space:]]*ADMIN[[:space:]]*(,|$)'
+                  AND account_id <> :excludedAccountId
+            )
+            """,
+            nativeQuery = true)
+    boolean existsAnotherActiveAdmin(@Param("excludedAccountId") UUID excludedAccountId);
 }
