@@ -25,14 +25,17 @@ import org.springframework.transaction.PlatformTransactionManager;
 class AccountServiceStateChangeTest {
 
     private final AccountJpaRepository repository = mock(AccountJpaRepository.class);
+    private final OutboxWriter outbox = mock(OutboxWriter.class);
+    private final DurableRevocationWriter revocationWriter = mock(DurableRevocationWriter.class);
+    private final AdminActionRecorder auditRecorder = mock(AdminActionRecorder.class);
     private final AccountService service = new AccountService(
             repository,
             mock(PasswordEncoder.class),
-            mock(OutboxWriter.class),
-            mock(DurableRevocationWriter.class),
+            outbox,
+            revocationWriter,
             mock(DurableRevocationReader.class),
             mock(CredentialFreshnessCache.class),
-            mock(AdminActionRecorder.class),
+            auditRecorder,
             mock(PlatformTransactionManager.class));
 
     private final UUID actorId = UUID.randomUUID();
@@ -84,5 +87,36 @@ class AccountServiceStateChangeTest {
         order.verify(repository).acquireActiveAdminGuardLock();
         order.verify(repository).existsAnotherActiveAdmin(targetId);
         verify(repository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void suspendingAlreadySuspendedAccountIsANoOp() {
+        AccountEntity user = new AccountEntity(targetId, "u@b.c", "hash", "User", "user1", "USER");
+        user.transitionTo(AccountState.SUSPENDED);
+        when(repository.findByIdForUpdate(targetId)).thenReturn(Optional.of(user));
+
+        var view = service.changeState(targetId.toString(), AccountState.SUSPENDED, "duplicate", actorId.toString());
+
+        assertThat(view.state()).isEqualTo(AccountState.SUSPENDED);
+        verify(repository, never()).saveAndFlush(any());
+        verify(outbox, never()).append(any());
+        verify(revocationWriter, never()).activate(any());
+        verify(auditRecorder, never()).record(any());
+    }
+
+    @Test
+    void escalatingRestrictedAccountToSuspendedStillTransitions() {
+        AccountEntity user = new AccountEntity(targetId, "u@b.c", "hash", "User", "user1", "USER");
+        user.transitionTo(AccountState.RESTRICTED);
+        when(repository.findByIdForUpdate(targetId)).thenReturn(Optional.of(user));
+        when(repository.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
+
+        var view = service.changeState(targetId.toString(), AccountState.SUSPENDED, "escalate", actorId.toString());
+
+        assertThat(view.state()).isEqualTo(AccountState.SUSPENDED);
+        verify(repository).saveAndFlush(user);
+        verify(outbox).append(any());
+        verify(revocationWriter).activate(any());
+        verify(auditRecorder).record(any());
     }
 }

@@ -205,6 +205,10 @@ public class AccountService implements AccountDirectory {
                 .findByIdForUpdate(targetId)
                 .orElseThrow(() -> new AccountExceptions.AccountNotFound("No such account"));
 
+        if (account.getState() == next) {
+            return toView(account);
+        }
+
         if (next != AccountState.ACTIVE
                 && account.getState() == AccountState.ACTIVE
                 && rolesOf(account).contains("ADMIN")) {
@@ -212,10 +216,6 @@ public class AccountService implements AccountDirectory {
             if (!repository.existsAnotherActiveAdmin(targetId)) {
                 throw new AccountExceptions.CannotSuspendLastAdmin("Cannot suspend or restrict the last active admin");
             }
-        }
-
-        if (next == AccountState.ACTIVE && account.getState() == AccountState.ACTIVE) {
-            return toView(account);
         }
 
         long previousVersion = account.getAggregateVersion();
