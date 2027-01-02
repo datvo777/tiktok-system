@@ -8,6 +8,7 @@ import com.shortvideo.video.domain.VideoExceptions;
 import com.shortvideo.video.domain.VideoService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import com.shortvideo.shared.security.AuthenticatedAccount;
 import com.shortvideo.shared.security.Roles;
@@ -66,7 +67,7 @@ public class LifecycleAdminController {
     public ResponseEntity<Void> quarantine(
             @PathVariable UUID videoId,
             @AuthenticationPrincipal AuthenticatedAccount caller,
-            @RequestBody(required = false) LifecycleDtos.ReasonRequest request) {
+            @Valid @RequestBody(required = false) LifecycleDtos.ReasonRequest request) {
         videoService.quarantine(videoId.toString(), request == null ? null : request.reason(), caller.accountId());
         return ResponseEntity.noContent().build();
     }
@@ -86,7 +87,7 @@ public class LifecycleAdminController {
     public ResponseEntity<Void> remove(
             @PathVariable UUID videoId,
             @AuthenticationPrincipal AuthenticatedAccount caller,
-            @RequestBody(required = false) LifecycleDtos.ReasonRequest request) {
+            @Valid @RequestBody(required = false) LifecycleDtos.ReasonRequest request) {
         videoService.remove(videoId.toString(), request == null ? null : request.reason(), caller.accountId());
         return ResponseEntity.noContent().build();
     }

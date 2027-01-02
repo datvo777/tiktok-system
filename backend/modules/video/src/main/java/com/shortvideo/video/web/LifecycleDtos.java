@@ -1,11 +1,12 @@
 package com.shortvideo.video.web;
 
 import com.shortvideo.eligibility.api.VideoEligibilityView;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 
 public final class LifecycleDtos {
 
-    public record ReasonRequest(String reason) {}
+    public record ReasonRequest(@Size(max = 500) String reason) {}
 
     /** Full status snapshot for one video, composed for the admin lookup panel. */
     public record VideoDetailResponse(

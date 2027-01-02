@@ -181,7 +181,7 @@ function VideoInvestigation() {
               </label>
               <label className="field" style={{ flex: '2 1 14rem' }}>
                 <span className="field-label">Note — added to reject / quarantine / remove</span>
-                <input value={note} maxLength={140} placeholder="Optional detail" onChange={(e) => setNote(e.target.value)} />
+                <input value={note} maxLength={200} placeholder="Optional detail" onChange={(e) => setNote(e.target.value)} />
               </label>
             </div>
 

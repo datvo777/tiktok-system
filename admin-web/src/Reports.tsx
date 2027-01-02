@@ -191,7 +191,7 @@ export function ReportsQueue({ canRemove }: { canRemove: boolean }) {
 
                 <label className="field">
                   <span className="field-label">Note (recorded in the audit trail)</span>
-                  <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+                  <textarea rows={2} maxLength={400} value={note} onChange={(e) => setNote(e.target.value)} />
                 </label>
 
                 <div className="btn-row">
