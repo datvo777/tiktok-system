@@ -481,7 +481,7 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
     @Transactional
     public void quarantine(String videoId, String reason, String actorAccountId) {
         VideoEntity video = repository
-                .findById(UUID.fromString(videoId))
+                .findForUpdate(UUID.fromString(videoId))
                 .orElseThrow(() -> new VideoExceptions.VideoNotFound("No such video"));
         if (!video.quarantine()) {
             return; // already held — not a new action, so nothing to audit
@@ -489,7 +489,7 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
         VideoEntity saved = repository.saveAndFlush(video);
         appendLifecycleSnapshotEvent(saved);
         revocationWriter.activate(new RevocationCommand(
-                RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, saved.getAggregateVersion(), reason));
+                RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, saved.getLifecycleVersion(), reason));
         auditRecorder.record(AdminAction.of(
                 actorAccountId, AuditActions.VIDEO_QUARANTINED, AuditTargets.VIDEO, videoId, reason));
     }
@@ -515,16 +515,16 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
 
         transactions.executeWithoutResult(status -> {
             VideoEntity fresh = repository
-                    .findById(UUID.fromString(videoId))
+                    .findForUpdate(UUID.fromString(videoId))
                     .orElseThrow(() -> new VideoExceptions.VideoNotFound("No such video"));
-            long previousVersion = fresh.getAggregateVersion();
+            long previousLifecycleVersion = fresh.getLifecycleVersion();
             if (!fresh.releaseQuarantine(assetsValid)) {
                 throw new VideoExceptions.VideoNotReady("Assets are not verifiably present; cannot restore");
             }
             VideoEntity saved = repository.saveAndFlush(fresh);
             appendLifecycleSnapshotEvent(saved);
             revocationWriter.clear(new RevocationClearCommand(
-                    RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, previousVersion));
+                    RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, previousLifecycleVersion));
             // Inside the lambda so the audit row shares this transaction, as it
             // does everywhere else — a restore that rolls back must not leave a
             // record claiming it happened.
@@ -588,7 +588,7 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
         VideoEntity saved = repository.saveAndFlush(video);
         appendLifecycleSnapshotEvent(saved);
         revocationWriter.activate(new RevocationCommand(
-                RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, saved.getAggregateVersion(), reason));
+                RevocationSubject.VIDEO, saved.getVideoId().toString(), LIFECYCLE_SOURCE, saved.getLifecycleVersion(), reason));
         if (saved.getProcessingVersion() != null) {
             supersededAssetRepository.saveAndFlush(new SupersededAssetEntity(
                     saved.getVideoId(), saved.getProcessingVersion(), saved.getMasterPlaylistKey(), saved.getVariantPlaylists()));
@@ -612,6 +612,9 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
         if (video.isRemoved()) {
             // Its source is purged on removal, and reprocessing would write assets nobody serves.
             throw new VideoExceptions.VideoNotFound("No such video");
+        }
+        if (video.getAssetLifecycleState() == AssetLifecycleState.QUARANTINED) {
+            throw new VideoExceptions.VideoNotReady("Video is quarantined; restore it before reprocessing");
         }
         if (video.getSourceObjectKey() == null
                 || supersededAssetRepository.existsByVideoIdAndPurgePrefixIsNotNull(video.getVideoId())) {
@@ -713,7 +716,8 @@ public class VideoService implements VideoDraftRegistrar, VideoPlaybackDirectory
                 video.getDurabilityState(),
                 video.getAssetLifecycleState(),
                 video.getLegalServingState(),
-                video.getAggregateVersion()));
+                video.getAggregateVersion(),
+                video.getLifecycleVersion()));
     }
 
     private void appendMetadataSetEvent(VideoEntity video) {

@@ -80,6 +80,15 @@ public class VideoEntity {
     @Column(name = "aggregate_version", nullable = false)
     private long aggregateVersion;
 
+    /**
+     * Separate monotonic version for asset lifecycle transitions (retain, restore, quarantine,
+     * remove). Kept independent of {@code aggregateVersion} so transcode completions, retries,
+     * reprocesses, or watchdog timeouts never desynchronise the LIFECYCLE revocation's
+     * {@code blocking_version} from the video row.
+     */
+    @Column(name = "lifecycle_version", nullable = false)
+    private long lifecycleVersion;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -163,6 +172,7 @@ public class VideoEntity {
             return false;
         }
         this.assetLifecycleState = AssetLifecycleState.REJECTED_RETAINED;
+        this.lifecycleVersion++;
         this.updatedAt = Instant.now();
         return true;
     }
@@ -191,6 +201,7 @@ public class VideoEntity {
             return false;
         }
         this.assetLifecycleState = AssetLifecycleState.ACTIVE;
+        this.lifecycleVersion++;
         this.updatedAt = Instant.now();
         return true;
     }
@@ -204,6 +215,7 @@ public class VideoEntity {
             return false;
         }
         this.assetLifecycleState = AssetLifecycleState.QUARANTINED;
+        this.lifecycleVersion++;
         this.updatedAt = Instant.now();
         return true;
     }
@@ -223,6 +235,7 @@ public class VideoEntity {
             return false;
         }
         this.assetLifecycleState = AssetLifecycleState.DELETE_SCHEDULED;
+        this.lifecycleVersion++;
         this.updatedAt = Instant.now();
         return true;
     }
@@ -262,6 +275,7 @@ public class VideoEntity {
     public Integer getSegmentCount() { return segmentCount; }
     public Double getDurationSeconds() { return durationSeconds; }
     public long getAggregateVersion() { return aggregateVersion; }
+    public long getLifecycleVersion() { return lifecycleVersion; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

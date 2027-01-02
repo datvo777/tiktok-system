@@ -812,4 +812,61 @@ class VideoServiceTest {
         assertThat(restoreSkipped() - before).isZero();
         assertThat(video.getAssetLifecycleState()).isEqualTo(com.shortvideo.video.api.AssetLifecycleState.QUARANTINED);
     }
+
+    @Test
+    void reprocessRefusesAQuarantinedVideo() {
+        VideoJpaRepository repository = mock(VideoJpaRepository.class);
+        SupersededAssetJpaRepository superseded = mock(SupersededAssetJpaRepository.class);
+        VideoService service = serviceWith(repository, superseded);
+        VideoEntity video = new VideoEntity(UUID.randomUUID(), UUID.randomUUID(), "title", "desc");
+        video.dispatchProcessing("sources/" + video.getVideoId() + "/original");
+        video.markFailed("TRANSIENT");
+        video.quarantine();
+        when(repository.findForUpdate(video.getVideoId())).thenReturn(Optional.of(video));
+        when(superseded.existsByVideoIdAndPurgePrefixIsNotNull(video.getVideoId())).thenReturn(false);
+
+        Throwable error = catchThrowable(() -> service.reprocess(video.getVideoId().toString(), UUID.randomUUID().toString()));
+
+        assertThat(error).isInstanceOf(VideoExceptions.VideoNotReady.class)
+                .hasMessageContaining("quarantined");
+    }
+
+    @Test
+    void quarantineAndRestoreUseLifecycleVersionIndependentlyOfAggregateVersion() {
+        VideoJpaRepository repository = mock(VideoJpaRepository.class);
+        var revocations = mock(com.shortvideo.shared.revocation.DurableRevocationWriter.class);
+        var verifier = mock(MinioAssetVerifier.class);
+        var txManager = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        VideoService service = new VideoService(
+                repository,
+                mock(SupersededAssetJpaRepository.class),
+                mock(com.shortvideo.shared.outbox.OutboxWriter.class),
+                verifier,
+                revocations,
+                mock(com.shortvideo.shared.audit.AdminActionRecorder.class),
+                null,
+                txManager);
+
+        VideoEntity video = new VideoEntity(UUID.randomUUID(), UUID.randomUUID(), "title", "desc");
+        video.dispatchProcessing("sources/" + video.getVideoId() + "/original");
+        when(repository.findForUpdate(video.getVideoId())).thenReturn(Optional.of(video));
+        when(repository.findById(video.getVideoId())).thenReturn(Optional.of(video));
+        when(repository.saveAndFlush(video)).thenReturn(video);
+        when(verifier.verify(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(true);
+
+        service.quarantine(video.getVideoId().toString(), "review hold", UUID.randomUUID().toString());
+        var activateCmd = org.mockito.ArgumentCaptor.forClass(com.shortvideo.shared.revocation.RevocationCommand.class);
+        org.mockito.Mockito.verify(revocations).activate(activateCmd.capture());
+        assertThat(activateCmd.getValue().sourceVersion()).isEqualTo(1L);
+
+        // Simulate a transcode completing while quarantined (bumps aggregate_version in DB, not lifecycle_version).
+        video.markReady("processed/v/1/master.m3u8", List.of("processed/v/1/high/index.m3u8"), 4, 10.0);
+
+        service.restoreFromQuarantine(video.getVideoId().toString(), UUID.randomUUID().toString());
+        var clearCmd = org.mockito.ArgumentCaptor.forClass(com.shortvideo.shared.revocation.RevocationClearCommand.class);
+        org.mockito.Mockito.verify(revocations).clear(clearCmd.capture());
+        assertThat(clearCmd.getValue().expectedBlockingVersion()).isEqualTo(1L);
+        assertThat(video.getLifecycleVersion()).isEqualTo(2L);
+    }
 }
