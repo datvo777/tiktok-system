@@ -5,10 +5,23 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+  data:
+    redis:
+      # Nothing listens on port 1. Tests bring their own Redis (TestRedis), so one that does not
+      # fails on every machine, rather than passing wherever a development Redis happens to run.
+      port: ${REDIS_PORT:1}
 
 shortvideo:
+  opensearch:
+    # No test runs OpenSearch; this keeps them from reading or indexing into a development one.
+    endpoint: http://localhost:1
   jwt:
     secret: test-secret-value-that-is-at-least-32-bytes
+    allow-insecure-secret: true
+    # Tests drive the app over plain HTTP, so Secure cookies would never be sent.
+    cookie-secure: false
+  playback:
+    cookie-secure: false
   outbox:
     # Tests assert on raw outbox rows; the relay is started explicitly where needed.
     enabled: false

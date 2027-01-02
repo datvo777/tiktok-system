@@ -13,7 +13,43 @@ public record VideoPlaybackView(
         DurabilityState durabilityState,
         AssetLifecycleState assetLifecycleState,
         LegalServingState legalServingState,
-        long aggregateVersion) {
+        long aggregateVersion,
+        long lifecycleVersion) {
+
+    public VideoPlaybackView(
+            String videoId,
+            String ownerAccountId,
+            ProcessingState processingState,
+            Integer currentProcessingVersion,
+            DurabilityState durabilityState,
+            AssetLifecycleState assetLifecycleState,
+            LegalServingState legalServingState,
+            long aggregateVersion) {
+        this(
+                videoId,
+                ownerAccountId,
+                processingState,
+                currentProcessingVersion,
+                durabilityState,
+                assetLifecycleState,
+                legalServingState,
+                aggregateVersion,
+                aggregateVersion);
+    }
+
+    /**
+     * What staff may watch: the same as an owner preview, except that a video retained after a rejection is
+     * still watchable, since deciding an appeal means seeing what was rejected. A quarantined or removed
+     * video is not.
+     */
+    public boolean moderatorPreviewEligible(int requestedProcessingVersion) {
+        return processingState == ProcessingState.READY
+                && durabilityState == DurabilityState.DURABLE
+                && (assetLifecycleState == AssetLifecycleState.ACTIVE
+                        || assetLifecycleState == AssetLifecycleState.REJECTED_RETAINED)
+                && currentProcessingVersion != null
+                && currentProcessingVersion == requestedProcessingVersion;
+    }
 
     public boolean ownerPreviewEligible(int requestedProcessingVersion) {
         return processingState == ProcessingState.READY
